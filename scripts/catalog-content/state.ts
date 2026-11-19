@@ -102,3 +102,8 @@ export function applyReviews(state: State, batches: BatchFiles[]): number {
   }
   return changed;
 }
+
+/** Pure selection of products that may be batched: retryable/new per state and without contradicting source data. Never writes to state. */
+export function selectEligible<T extends { productId: number; source: unknown }>(queue: T[], state: State, maxAttempts: number, conflictOf: (source: T["source"]) => string | null | undefined): T[] {
+  return queue.filter(q => canGenerate(state.products[q.productId], maxAttempts) && !conflictOf(q.source));
+}

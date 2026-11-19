@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { adoptOrphans, applyReviews, checkConsistency, nextBatchId, runCheckpointed, type BatchFiles, type State } from "../scripts/catalog-content/state";
+import { adoptOrphans, applyReviews, checkConsistency, nextBatchId, runCheckpointed, selectEligible, type BatchFiles, type State } from "../scripts/catalog-content/state";
 import { currentActivity } from "../scripts/catalog-content/events";
 // @ts-expect-error plain JS module shared with the Claude Code hook
 import { onStart, onStop, readEventsRaw } from "../scripts/catalog-content/agent-report.mjs";
@@ -26,6 +26,18 @@ describe("batch ids", () => {
     expect(ids).toEqual(["t0001", "t0002", "t0003"]);
   });
   it("ignores unrelated folders", () => { expect(nextBatchId("b", ["pilot1", "b0002x"], st())).toBe("b0001"); });
+});
+
+describe("batch selection does not write state", () => {
+  it("excludes conflicting/finished products but leaves state byte-identical", () => {
+    const state = st({ 1: p("b0001", "imported"), 2: p("b0001", "rejected") });
+    const before = JSON.stringify(state);
+    const queue = [1, 2, 3, 4].map(productId => ({ productId, source: { conflict: productId === 3 } }));
+    const pool = selectEligible(queue, state, 3, s => (s.conflict ? "противоречие" : null));
+    expect(pool.map(q => q.productId)).toEqual([2, 4]);
+    expect(JSON.stringify(state)).toBe(before);
+    expect(state.products[3]).toBeUndefined(); // a conflicting product is NOT recorded as skipped
+  });
 });
 
 describe("state consistency and resume", () => {

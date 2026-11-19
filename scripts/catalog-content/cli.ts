@@ -12,7 +12,7 @@
  */
 import "dotenv/config";
 import { emit } from "./events";
-import { adoptOrphans, applyReviews, canGenerate, checkConsistency, isBatchId, nextBatchId, runCheckpointed, setStatus, type BatchFiles, type ProductState, type State } from "./state";
+import { adoptOrphans, applyReviews, canGenerate, checkConsistency, isBatchId, nextBatchId, runCheckpointed, selectEligible, setStatus, type BatchFiles, type ProductState, type State } from "./state";
 import fs from "node:fs";
 import path from "node:path";
 import mysql from "mysql2/promise";
@@ -134,12 +134,7 @@ function batch() {
   if (adopted.length) console.log(`Възстановени от прекъсване: ${adopted.length} продукта върнати в състоянието.`);
   applyReviews(state, all); // rejections are retried with reasons; approvals are never regenerated
   const ids = opt("ids")?.split(",").map(Number);
-  let pool = readQueue().filter(q => {
-    if (!canGenerate(state.products[q.productId], MAX_ATTEMPTS)) return false;
-    const conflict = sourceConflicts(q.source); // contradicting catalogue data is not worth a writer's tokens
-    if (conflict) { setStatus(state, q.productId, { status: "skipped", batch: "", note: `входни данни: ${conflict}` }); return false; }
-    return true;
-  });
+  let pool = selectEligible(readQueue(), state, MAX_ATTEMPTS, sourceConflicts); // contradicting catalogue data is not worth a writer's tokens; pure filter, state is not touched
   if (ids) { const byId = new Map(pool.map(q => [q.productId, q])); pool = ids.map(id => byId.get(id)).filter((q): q is QueueItem => Boolean(q)); } // keep the given order
   if (sample) { // spread across root categories for representative tests
     const byRoot = new Map<number, QueueItem[]>();
