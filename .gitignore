@@ -135,3 +135,6 @@ client/public/media/uploads/
 
 # Superpowers plan workspaces (ledgers, briefs)
 .superpowers/
+
+# catalogue content pipeline work files (product data snapshots, batches, logs)
+.catalog-work/
