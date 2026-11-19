@@ -10,6 +10,7 @@
  * Generation and semantic review are done by Claude Code subagents (see .claude/agents/joan-*.md).
  */
 import "dotenv/config";
+import { canGenerate, runCheckpointed, setStatus, type ProductState, type State } from "./state";
 import fs from "node:fs";
 import path from "node:path";
 import mysql from "mysql2/promise";
@@ -35,13 +36,7 @@ const readJson = <T>(file: string, fallback?: T): T => fs.existsSync(file) ? JSO
 const writeJson = (file: string, value: unknown) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2)); fs.renameSync(`${file}.tmp`, file); };
 const now = () => new Date().toISOString();
 
-type ProductState = { status: "batched" | "generated" | "validation_failed" | "approved" | "rejected" | "imported" | "staged_low" | "skipped" | "failed"; batch: string; attempts: number; note?: string; at: string };
-type State = { products: Record<string, ProductState> };
 const loadState = (): State => readJson(STATE_FILE, { products: {} });
-const setStatus = (state: State, id: number, patch: Partial<ProductState>) => {
-  const prev = state.products[id] ?? { status: "batched", batch: "", attempts: 0, at: now() };
-  state.products[id] = { ...prev, ...patch, at: now() };
-};
 
 // ---------- db ----------
 function dbUrl(target: Target, mode: "read" | "write") {
@@ -146,8 +141,7 @@ function batch() {
   }
   const ids = opt("ids")?.split(",").map(Number);
   let pool = readQueue().filter(q => {
-    const s = state.products[q.productId];
-    return !s || ((["rejected", "validation_failed", "failed"].includes(s.status) || (s.status === "skipped" && s.note?.startsWith("конфликт"))) && s.attempts < MAX_ATTEMPTS);
+    return canGenerate(state.products[q.productId], MAX_ATTEMPTS);
   });
   if (ids) { const byId = new Map(pool.map(q => [q.productId, q])); pool = ids.map(id => byId.get(id)).filter((q): q is QueueItem => Boolean(q)); } // keep the given order
   if (sample) { // spread across root categories for representative tests
@@ -251,14 +245,13 @@ async function importBatch(id: string) {
   };
   try {
     const ctx = await loadContext(conn, input.items.map(q => q.productId));
-    for (const q of input.items) {
+    await runCheckpointed(input.items, q => q.productId, log, async q => {
       const pid = q.productId;
-      if (log.results[pid] && ["imported", "staged_low"].includes(log.results[pid].result)) { record(pid, "already-done (checkpoint)"); continue; }
       const gen = genById.get(pid);
-      if (!gen || !okIds.has(pid) || !approved.has(pid)) { record(pid, "skipped", !gen ? "няма резултат" : !okIds.has(pid) ? "не мина validate" : "отхвърлен от reviewer"); if (apply) setStatus(state, pid, { status: !okIds.has(pid) ? "validation_failed" : "rejected" }); continue; }
+      if (!gen || !okIds.has(pid) || !approved.has(pid)) { record(pid, "skipped", !gen ? "няма резултат" : !okIds.has(pid) ? "не мина validate" : "отхвърлен от reviewer"); if (apply) setStatus(state, pid, { status: !okIds.has(pid) ? "validation_failed" : "rejected" }); return; }
       // never trust validation.json alone: the programmatic gate is re-run right before writing
       const recheck = validateGenerated(gen, q.source).errors;
-      if (recheck.length) { record(pid, "skipped", `не мина повторна проверка: ${recheck.join("; ")}`); if (apply) setStatus(state, pid, { status: "validation_failed", note: recheck.join("; ") }); continue; }
+      if (recheck.length) { record(pid, "skipped", `не мина повторна проверка: ${recheck.join("; ")}`); if (apply) setStatus(state, pid, { status: "validation_failed", note: recheck.join("; ") }); return; }
       await conn.beginTransaction();
       try {
         const [p] = await rows<ProductRow & Record<string, unknown>>(conn, `SELECT ${PRODUCT_COLUMNS} FROM catalogue_products WHERE id=? FOR UPDATE`, [pid]);
@@ -288,7 +281,7 @@ async function importBatch(id: string) {
           await (apply ? conn.commit() : conn.rollback());
           record(pid, "staged_low", "ниска увереност → чернова в админа", written);
           if (apply) setStatus(state, pid, { status: "staged_low" });
-          continue;
+          return;
         }
         const [backup] = await rows<{ restoredAt: string | null }>(conn, "SELECT restoredAt FROM catalogue_product_ai_backups WHERE productId=? FOR UPDATE", [pid]);
         const backupValues = { description: p.description, featuresJson: p.featuresJson, seoTitle: p.legacyMetaTitleBg, seoDescription: p.legacyMetaDescriptionBg, keywords: p.legacySeoKeywordBg, restoredAt: null };
@@ -310,8 +303,7 @@ async function importBatch(id: string) {
         if (e instanceof Skip) { record(pid, "skipped", e.message); if (apply) setStatus(state, pid, { status: "skipped", note: e.message }); }
         else { record(pid, "failed", (e as Error).message); if (apply) setStatus(state, pid, { status: "failed", note: (e as Error).message }); }
       }
-      if (apply) { writeJson(logFile, log); writeJson(STATE_FILE, state); } // checkpoint after every product
-    }
+    }, () => { if (apply) { writeJson(logFile, log); writeJson(STATE_FILE, state); } }, pid => record(pid, "already-done (checkpoint)")); // saved after every product, whatever the outcome
   } finally {
     await conn.query("SELECT RELEASE_LOCK('joan-safe-import')");
     await conn.end();
