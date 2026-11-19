@@ -153,6 +153,15 @@ export function ungroundedLatin(text: string, source: string) {
   return Array.from(new Set((text.replace(/[®™©]/g, "").match(/[A-Za-z][A-Za-z0-9+\-]{1,}/g) ?? []).filter(w => !units.test(w) && !src.includes(w.toLowerCase()))));
 }
 
+/** Dimension groups like 10х250х315 / 8.0x150x315 as sorted number lists. */
+const dimGroups = (t: string) => (t.match(/\d+(?:[.,]\d+)?(?:\s*[хxX×*]\s*\d+(?:[.,]\d+)?){1,3}/g) ?? []).map(g => g.split(/\s*[хxX×*]\s*/).map(n => String(parseFloat(n.replace(",", ".")))).sort().join("x"));
+/** Source data that contradicts itself (sizes in the name differ from sizes in the description) — not suitable for generation. */
+export function sourceConflicts(src: Pick<SourceProduct, "name" | "description">): string | null {
+  const a = dimGroups(src.name ?? ""), b = dimGroups(src.description ?? "");
+  return a.length && b.length && !a.some(x => b.includes(x)) ? `противоречиви размери в каталога: име „${a.join(", ")}“ срещу описание „${b.join(", ")}“` : null;
+}
+/** Bulgarian preposition forms the model keeps getting wrong: „с“ before с/з → „със“, „в“ before в/ф → „във“. */
+const BAD_PREPOSITION = /(^|[\s(„"«])(с\s+[сз][а-я]|в\s+[вф][а-я])/i;
 export function validateGenerated(gen: Generated, src: SourceProduct): { errors: string[]; warnings: string[] } {
   const errors = validateAiPayload(gen as unknown as Record<string, unknown>);
   const warnings: string[] = [];
@@ -163,6 +172,10 @@ export function validateGenerated(gen: Generated, src: SourceProduct): { errors:
   // internal model/code lines are not facts: their numbers must not "ground" invented sizes
   const source = [src.name, src.brand, src.category, src.description, ...src.features.filter(f => !IDENTITY_LABELS.test(f))].filter(Boolean).join(" \n ");
   const output = [gen.description, gen.seo_title, gen.seo_description, gen.keywords, ...(gen.features ?? [])].join(" \n ");
+  const prep = output.match(BAD_PREPOSITION);
+  if (prep) errors.push(`правопис: „${prep[2]}“ — пред с/з се пише „със“, пред в/ф — „във“`);
+  const conflict = sourceConflicts(src);
+  if (conflict) errors.push(`[вход] ${conflict}`);
   const badNums = ungroundedNumbers(output, source);
   if (badNums.length) errors.push(`числа, които ги няма в каталога: ${badNums.join(", ")}`);
   const badLatin = ungroundedLatin(output, source);

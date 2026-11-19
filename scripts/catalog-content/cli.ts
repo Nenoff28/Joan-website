@@ -10,11 +10,12 @@
  * Generation and semantic review are done by Claude Code subagents (see .claude/agents/joan-*.md).
  */
 import "dotenv/config";
+import { emit } from "./events";
 import { canGenerate, runCheckpointed, setStatus, type ProductState, type State } from "./state";
 import fs from "node:fs";
 import path from "node:path";
 import mysql from "mysql2/promise";
-import { bathCategoryIds, bathNamedOutsideTree, categoryParentId, classifyProduct, duplicateTexts, fieldProblems, parseFeatures, validateGenerated, type CategoryRow, type ContentField, type Generated, type ProductRow, type SourceProduct } from "./rules";
+import { bathCategoryIds, bathNamedOutsideTree, categoryParentId, classifyProduct, duplicateTexts, fieldProblems, parseFeatures, sourceConflicts, validateGenerated, type CategoryRow, type ContentField, type Generated, type ProductRow, type SourceProduct } from "./rules";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const WORK = path.join(ROOT, ".catalog-work");
@@ -141,7 +142,10 @@ function batch() {
   }
   const ids = opt("ids")?.split(",").map(Number);
   let pool = readQueue().filter(q => {
-    return canGenerate(state.products[q.productId], MAX_ATTEMPTS);
+    if (!canGenerate(state.products[q.productId], MAX_ATTEMPTS)) return false;
+    const conflict = sourceConflicts(q.source); // contradicting catalogue data is not worth a writer's tokens
+    if (conflict) { setStatus(state, q.productId, { status: "skipped", batch: "", note: `входни данни: ${conflict}` }); return false; }
+    return true;
   });
   if (ids) { const byId = new Map(pool.map(q => [q.productId, q])); pool = ids.map(id => byId.get(id)).filter((q): q is QueueItem => Boolean(q)); } // keep the given order
   if (sample) { // spread across root categories for representative tests
@@ -247,6 +251,7 @@ async function importBatch(id: string) {
     const ctx = await loadContext(conn, input.items.map(q => q.productId));
     await runCheckpointed(input.items, q => q.productId, log, async q => {
       const pid = q.productId;
+      if (process.env.CATALOG_DEMO_DELAY_MS) await new Promise(r => setTimeout(r, Number(process.env.CATALOG_DEMO_DELAY_MS))); // demo/observation pacing only
       const gen = genById.get(pid);
       if (!gen || !okIds.has(pid) || !approved.has(pid)) { record(pid, "skipped", !gen ? "няма резултат" : !okIds.has(pid) ? "не мина validate" : "отхвърлен от reviewer"); if (apply) setStatus(state, pid, { status: !okIds.has(pid) ? "validation_failed" : "rejected" }); return; }
       // never trust validation.json alone: the programmatic gate is re-run right before writing
@@ -303,7 +308,10 @@ async function importBatch(id: string) {
         if (e instanceof Skip) { record(pid, "skipped", e.message); if (apply) setStatus(state, pid, { status: "skipped", note: e.message }); }
         else { record(pid, "failed", (e as Error).message); if (apply) setStatus(state, pid, { status: "failed", note: (e as Error).message }); }
       }
-    }, () => { if (apply) { writeJson(logFile, log); writeJson(STATE_FILE, state); } }, pid => record(pid, "already-done (checkpoint)")); // saved after every product, whatever the outcome
+    }, () => { if (apply) { writeJson(logFile, log); writeJson(STATE_FILE, state); } }, pid => record(pid, "already-done (checkpoint)"), {
+      start: (pid, index, total) => { const s = input.items.find(x => x.productId === pid)?.source; emit(WORK, "product_start", { batch: id, productId: pid, name: s?.name, sku: s?.sku, index, total }); },
+      end: (pid, index, total) => emit(WORK, "product_end", { batch: id, productId: pid, result: apply ? (log.results[pid]?.result ?? state.products[pid]?.status) : "репетиция", done: index, total }),
+    }); // saved after every product, whatever the outcome
   } finally {
     await conn.query("SELECT RELEASE_LOCK('joan-safe-import')");
     await conn.end();
@@ -465,4 +473,10 @@ const commands: Record<string, () => unknown> = {
   qa: () => qa(positional),
 };
 if (!commands[command]) { console.log(fs.readFileSync(import.meta.filename, "utf8").split("*/")[0]); process.exit(1); }
-Promise.resolve(commands[command]()).catch(e => { console.error(`ГРЕШКА: ${(e as Error).message}`); process.exit(1); });
+// automatic reporting for the monitoring page: every real command writes start/end (and import per product) to events.jsonl
+const tracked = ["audit", "batch", "validate", "import", "qa", "export"].includes(command);
+const evBatch = ["validate", "import"].includes(command) ? positional[0] : undefined;
+let ended = false;
+const endRun = (ok: boolean, extra: Record<string, unknown> = {}) => { if (tracked && !ended) { ended = true; emit(WORK, "run_end", { command, batch: evBatch, ok, ...extra }); } };
+if (tracked) { emit(WORK, "run_start", { command, batch: evBatch, step: command === "import" && !flag("apply") ? "import (репетиция)" : command }); process.on("exit", code => endRun(code === 0, code === 0 ? {} : { error: "прекъснато (код " + code + ")" })); }
+Promise.resolve(commands[command]()).then(() => endRun(true)).catch(e => { endRun(false, { error: (e as Error).message }); console.error(`ГРЕШКА: ${(e as Error).message}`); process.exit(1); });

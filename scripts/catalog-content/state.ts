@@ -20,10 +20,13 @@ export const isDone = (log: ImportLog, pid: number) => ["imported", "staged_low"
  * Runs `handle` for each item that is not done yet and persists state/log after EVERY item,
  * whatever way the handler ends (return, early return or throw) — so an interruption loses nothing.
  */
-export async function runCheckpointed<T>(items: T[], idOf: (t: T) => number, log: ImportLog, handle: (t: T) => Promise<void>, save: () => void, onDone: (pid: number) => void = () => {}) {
+export async function runCheckpointed<T>(items: T[], idOf: (t: T) => number, log: ImportLog, handle: (t: T) => Promise<void>, save: () => void, onDone: (pid: number) => void = () => {}, hooks: { start?: (pid: number, index: number, total: number) => void; end?: (pid: number, index: number, total: number) => void } = {}) {
+  let index = 0;
   for (const item of items) {
     const pid = idOf(item);
+    index++;
     if (isDone(log, pid)) { onDone(pid); continue; }
-    try { await handle(item); } finally { save(); }
+    hooks.start?.(pid, index, items.length);
+    try { await handle(item); } finally { save(); hooks.end?.(pid, index, items.length); }
   }
 }

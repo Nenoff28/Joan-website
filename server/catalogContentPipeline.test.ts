@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bathCategoryIds, classifyProduct, duplicateTexts, fieldProblems, ungroundedLatin, validateGenerated, type CategoryRow, type Generated, type ProductRow } from "../scripts/catalog-content/rules";
+import { sourceConflicts, bathCategoryIds, classifyProduct, duplicateTexts, fieldProblems, ungroundedLatin, validateGenerated, type CategoryRow, type Generated, type ProductRow } from "../scripts/catalog-content/rules";
 
 const cat = (id: number, name: string, extra: Partial<CategoryRow> = {}): CategoryRow => ({ id, name, slug: null, parentId: null, legacyCategoryId: null, legacyParentCategoryId: null, isActive: true, isArchived: false, ...extra });
 const categories: CategoryRow[] = [
@@ -107,6 +107,16 @@ describe("generated content validation", () => {
     expect(errors).toContain("повторена");
     expect(errors).toContain("съвет към купувача");
     expect(errors).toContain("търговска информация");
+  });
+  it("rejects wrong Bulgarian prepositions (с сая → със сая, в въздух → във въздух)", () => {
+    expect(validateGenerated({ ...gen, seo_description: gen.seo_description + " Работен сандал с сая от велур." }, src).errors.join()).toContain("със");
+    expect(validateGenerated({ ...gen, description: gen.description + " Подходящо за работа в въздух." }, src).errors.join()).toContain("във");
+    expect(validateGenerated({ ...gen, seo_description: gen.seo_description + " Дръжка със стойност и във врата." }, src).errors.join()).not.toContain("правопис");
+  });
+  it("detects catalogue data whose name and description sizes contradict each other", () => {
+    expect(sourceConflicts({ name: "Свредло 10х250х315", description: "Свредло 8.0x150x315" })).toContain("противоречиви");
+    expect(sourceConflicts({ name: "Свредло 10х250х315", description: "Размери 315 х 250 х 10 мм" })).toBeNull();
+    expect(sourceConflicts({ name: "Свредло 10 мм", description: "дължина 250 мм" })).toBeNull();
   });
   it("rejects over-limit SEO title", () => expect(validateGenerated({ ...gen, seo_title: "Ренде ".repeat(15) }, src).errors.join()).toContain("60"));
   it("detects duplicates across products", () => expect(duplicateTexts([gen, { ...gen, productId: 11 }]).length).toBe(3));

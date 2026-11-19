@@ -8,6 +8,9 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import mysql from "mysql2/promise";
+import { currentActivity, readEvents } from "./events";
+
+const pidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } };
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const WORK = path.join(ROOT, ".catalog-work");
@@ -55,11 +58,13 @@ async function snapshot() {
     }
     const st: Record<string, number> = {};
     for (const q of input.items) { const s = state[q.productId]?.status ?? "—"; st[s] = (st[s] ?? 0) + 1; }
-    batches.push({ id, total: input.items.length, generated: output.items.length, validated: validation.results.length, reviewed: review.decisions.length, imported: Object.keys(imp.results).length, states: st });
+    const stage = !output.items.length ? "генериране (чака писача)" : !validation.results.length ? "генерирано · чака валидация" : !review.decisions.length ? "валидирано · чака рецензия" : !Object.keys(imp.results).length ? "рецензирано · чака импорт" : "импортирано";
+    const processed = input.items.filter((q: any) => !["batched", "generated", "approved", undefined].includes(state[q.productId]?.status)).length;
+    batches.push({ id, stage, processed, remaining: input.items.length - processed, total: input.items.length, generated: output.items.length, validated: validation.results.length, reviewed: review.decisions.length, imported: Object.keys(imp.results).length, states: st });
   }
   const sl = await slugs(products.map(p => p.productId));
   for (const p of products) p.url = sl[p.productId] ? `${SHOP}/product/${sl[p.productId]}` : null;
-  return { at: new Date().toISOString(), activity: rj(path.join(WORK, "activity.json"), { agent: null }), batches, products };
+  return { at: new Date().toISOString(), activity: currentActivity(readEvents(WORK), Date.now(), pidAlive), events: readEvents(WORK, 40).reverse(), batches, products };
 }
 
 const page = () => fs.readFileSync(path.join(import.meta.dirname, "dashboard.html"), "utf8");
