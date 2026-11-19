@@ -1,0 +1,51 @@
+<!doctype html><html lang="bg"><head><meta charset="utf-8"><title>ЖОАН · AI екип</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c2430;--mut:#667085;--line:#e3e7ee;--ok:#067647;--okb:#d1fadf;--bad:#b42318;--badb:#fee4e2;--warn:#93370d;--warnb:#fef0c7;--acc:#1d4ed8}
+@media(prefers-color-scheme:dark){:root{--bg:#10141b;--card:#171d27;--ink:#e6e9ef;--mut:#9aa4b2;--line:#2a3340;--okb:#0b3b27;--ok:#6ce9a6;--bad:#fda29b;--badb:#4a1512;--warn:#fec84b;--warnb:#4a3410;--acc:#7aa2ff}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 system-ui,Segoe UI,sans-serif;background:var(--bg);color:var(--ink)}
+header{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;z-index:2}
+h1{font-size:16px;margin:0}.pill{padding:2px 8px;border-radius:999px;font-size:12px;border:1px solid var(--line);display:inline-block}
+.ok{background:var(--okb);color:var(--ok)}.bad{background:var(--badb);color:var(--bad)}.warn{background:var(--warnb);color:var(--warn)}
+main{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:12px;padding:12px 16px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;display:flex}.bar i{display:block;height:100%}
+.row{padding:8px;border-radius:8px;cursor:pointer;border:1px solid transparent}.row:hover,.row.sel{border-color:var(--acc)}
+.row small{color:var(--mut)}.live{animation:p 1.4s infinite}@keyframes p{50%{opacity:.4}}
+@media(prefers-reduced-motion:reduce){.live{animation:none}}
+h2{font-size:14px;margin:0 0 6px}pre{white-space:pre-wrap;margin:0;font:inherit}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:1000px){.cols{grid-template-columns:1fr}}
+ul{margin:4px 0;padding-left:18px}a{color:var(--acc)}.mut{color:var(--mut)}.mt{margin-top:10px}
+</style></head><body>
+<header><h1>ЖОАН · AI екип за каталога</h1><span id="act" class="pill"></span><span class="pill">само за четене · joan_dryrun</span><span id="at" class="mut"></span></header>
+<main><aside><div class="card"><h2>Партиди</h2><div id="batches"></div></div><div class="card mt"><h2>Продукти</h2><div id="list"></div></div></aside><section id="detail" class="card"><span class="mut">Изберете продукт</span></section></main>
+<script>
+const $=id=>document.getElementById(id);let sel=null,data=null;
+const esc=s=>String(s==null?"":s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const label={imported:["публикуван (dry-run)","ok"],staged_low:["чернова · ниска увереност","warn"],rejected:["отхвърлен","bad"],validation_failed:["отхвърлен (програмно)","bad"],approved:["одобрен","ok"],batched:["чака","mut"],generated:["генериран","warn"]};
+const pill=s=>{const l=label[s]||[s,""];return '<span class="pill '+l[1]+'">'+l[0]+'</span>'};
+const list=a=>a&&a.length?"<ul>"+a.map(x=>"<li>"+esc(x)+"</li>").join("")+"</ul>":'<span class="mut">няма</span>';
+function render(){
+  if(!data)return;const a=data.activity||{};
+  $("act").className="pill "+(a.agent?"warn live":"");
+  $("act").textContent=a.agent?("▶ "+a.agent+" · "+(a.batch||"")+(a.productId?" · №"+a.productId:"")+" · "+(a.step||"")):"■ нито един агент не работи";
+  $("at").textContent="обновено "+new Date(data.at).toLocaleTimeString("bg");
+  $("batches").innerHTML=data.batches.map(b=>{const t=b.total||1,s=b.states,seg=(n,c)=>'<i style="width:'+n/t*100+'%;background:'+c+'"></i>';
+    return '<div style="margin-bottom:10px"><b>'+b.id+'</b> <span class="mut">'+b.total+' прод. · ген '+b.generated+' · валид '+b.validated+' · рецензия '+b.reviewed+' · запис '+b.imported+'</span><div class="bar">'+seg(s.imported||0,"#12b76a")+seg(s.staged_low||0,"#f79009")+seg((s.rejected||0)+(s.validation_failed||0),"#f04438")+'</div></div>'}).join("");
+  $("list").innerHTML=[...data.products].reverse().map(p=>'<div class="row '+(sel===p.productId?"sel":"")+'" data-id="'+p.productId+'"><b>'+esc(p.name)+'</b><br><small>'+p.batch+' · №'+esc(p.sku)+' · ID '+p.productId+'</small> '+pill(p.state)+'</div>').join("");
+  document.querySelectorAll(".row").forEach(r=>r.onclick=()=>{sel=+r.dataset.id;render()});
+  const p=[...data.products].reverse().find(x=>x.productId===sel);if(!p)return;const g=p.generated,v=p.validation,r=p.review;
+  $("detail").innerHTML='<h2>'+esc(p.name)+'</h2><div class="mut">Артикул №'+esc(p.sku)+' · ID '+p.productId+' · '+esc(p.brand||"без марка")+' · '+esc(p.category)+' · партида '+p.batch+'</div>'
+  +'<p>'+pill(p.state)+' '+(p.url?'<a href="'+p.url+'" target="_blank" rel="noopener">страницата в магазина (dry-run)</a>':"")+'</p>'
+  +'<div class="cols"><div><h2>Оригинално описание</h2><pre>'+(esc(p.original.description)||"(празно)")+'</pre><h2 class="mt">Оригинални характеристики</h2>'+list(p.original.features)+'</div>'
+  +'<div><h2>Ново описание</h2><pre>'+(g?esc(g.description):"(още няма)")+'</pre><h2 class="mt">Нови характеристики</h2>'+(g?list(g.features):"")
+  +'<h2 class="mt">SEO заглавие</h2>'+(g?esc(g.seo_title):"")+'<h2 class="mt">SEO описание</h2>'+(g?esc(g.seo_description):"")+'<h2 class="mt">Ключови думи</h2>'+(g?esc(g.keywords):"")+'<div class="mut mt">увереност: '+(g?esc(g.confidence):"—")+'</div></div></div>'
+  +'<h2 class="mt">Проверка</h2><div>Програмна: '+(v?(v.ok?'<span class="pill ok">мина</span>':'<span class="pill bad">не мина</span>'):"—")+(v&&v.errors.length?list(v.errors):"")+(v&&v.warnings.length?'<div class="mut">предупреждения: '+v.warnings.map(esc).join("; ")+'</div>':"")+'</div>'
+  +'<div>Рецензент: '+(r?(r.decision==="approve"?'<span class="pill ok">одобрен</span>':'<span class="pill bad">отхвърлен'+(r.cause?" · "+esc(r.cause):"")+'</span>'):"—")+(r&&r.reasons&&r.reasons.length?list(r.reasons):"")+'</div>'
+  +'<div>Запис: '+(p.import?esc(p.import.result)+(p.import.fields&&p.import.fields.length?" ["+p.import.fields.join(", ")+"]":""):"—")+'</div>';
+}
+async function tick(){try{data=await(await fetch("/api/data",{cache:"no-store"})).json();
+  if(sel===null){const q=new URLSearchParams(location.search).get("p");const last=data.products[data.products.length-1];sel=q?+q:(last?last.productId:null)}
+  render()}catch(e){$("at").textContent="няма връзка"}}
+tick();setInterval(tick,2000);
+</script></body></html>

@@ -28,7 +28,7 @@ type Target = keyof typeof DB_NAMES;
 // ---------- args / io ----------
 const argv = process.argv.slice(2);
 const command = argv[0];
-const VALUE_OPTS = new Set(["--target", "--size", "--count", "--sample", "--ids", "--writers", "--backup", "--http", "--out"]);
+const VALUE_OPTS = new Set(["--target", "--size", "--count", "--sample", "--ids", "--writers", "--backup", "--http", "--out", "--agent", "--batch", "--product", "--step"]);
 const positional = argv.slice(1).filter((a, i, all) => !a.startsWith("--") && !VALUE_OPTS.has(all[i - 1]));
 const opt = (name: string) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
 const flag = (name: string) => argv.includes(`--${name}`);
@@ -455,7 +455,10 @@ SELECT SUM(ok = 1) AS applied, SUM(ok = 0) AS conflicts, COUNT(*) AS total FROM 
   } finally { await conn.end(); }
 }
 
+// shows who works on what on the monitoring page (.catalog-work/activity.json); without --agent it clears the entry
+function activity() { writeJson(path.join(WORK, "activity.json"), opt("agent") ? { agent: opt("agent"), batch: opt("batch"), productId: opt("product") ? Number(opt("product")) : undefined, step: opt("step"), at: now() } : { agent: null, at: now() }); }
 const commands: Record<string, () => unknown> = {
+  activity,
   audit, batch, status, export: exportPatch,
   validate: () => validate(positional[0]),
   import: () => importBatch(positional[0]),

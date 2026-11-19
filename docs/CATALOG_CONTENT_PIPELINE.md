@@ -51,3 +51,9 @@ corepack pnpm catalog status
 - **Прехвърляне към живия сайт:** `catalog export --target dryrun --out <папка>` → `patch-preview.sql` (отчет за конфликти + ROLLBACK, безопасна репетиция), `patch.sql` (записва само 5-те разрешени колони при съвпадение на очакваните стари стойности; COMMIT се добавя ръчно), `patch.json`. Изпълнява се само след изрично одобрение от човек с достъп до продукционната база. Никога `admin.databaseImport`/импорт на цялата база.
 - **Тестови бази:** `joan_dryrun`, `joan_synctest` (`scripts/catalog-content/setup-dryrun.sh [име]`, отказва `joan_local`).
 - **Токени** (различна цена): input, cache-write, cache-read, output не са равностойни; мери се със скрипт върху subagent JSONL (само числа).
+
+## Наблюдение в реално време (dashboard)
+
+- `corepack pnpm catalog:dashboard` → http://127.0.0.1:3200 (само GET, слуша само на 127.0.0.1; чете `.catalog-work` и SELECT-only slug-ове от `joan_dryrun`; няма endpoint за запис).
+- Показва кой агент работи (`catalog activity --agent <име> --batch b0006 --product <id> --step "<стъпка>"`; без `--agent` го изчиства), продукта, оригинал и ново съдържание, проверките, причините за отхвърляне и напредъка на партидите. Опреснява се на 2 секунди.
+- Връзката „страницата в магазина“ отваря продукта на dry-run сървъра (:3100). QA в браузъра се прави само в един раздел от един агент.
