@@ -244,6 +244,9 @@ async function importBatch(id: string) {
       if (log.results[pid] && ["imported", "staged_low"].includes(log.results[pid].result)) { record(pid, "already-done (checkpoint)"); continue; }
       const gen = genById.get(pid);
       if (!gen || !okIds.has(pid) || !approved.has(pid)) { record(pid, "skipped", !gen ? "няма резултат" : !okIds.has(pid) ? "не мина validate" : "отхвърлен от reviewer"); if (apply) setStatus(state, pid, { status: !okIds.has(pid) ? "validation_failed" : "rejected" }); continue; }
+      // never trust validation.json alone: the programmatic gate is re-run right before writing
+      const recheck = validateGenerated(gen, q.source).errors;
+      if (recheck.length) { record(pid, "skipped", `не мина повторна проверка: ${recheck.join("; ")}`); if (apply) setStatus(state, pid, { status: "validation_failed", note: recheck.join("; ") }); continue; }
       await conn.beginTransaction();
       try {
         const [p] = await rows<ProductRow & Record<string, unknown>>(conn, `SELECT ${PRODUCT_COLUMNS} FROM catalogue_products WHERE id=? FOR UPDATE`, [pid]);
