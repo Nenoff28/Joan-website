@@ -35,7 +35,7 @@ export function currentActivity(events: Ev[], nowMs: number, alive: (pid: number
     else if (e.type === "run_end") { runs.delete(key); lastProduct.delete(String(e.pid)); lastEnd = e; }
     else if (e.type === "product_start" || e.type === "product_end") lastProduct.set(String(e.pid), e);
     else if (e.type === "agent_start") agents.set(String(e.agent_id ?? e.agent), e);
-    else if (e.type === "agent_stop") agents.delete(String(e.agent_id ?? e.agent));
+    else if (e.type === "agent_stop") { agents.delete(String(e.agent_id ?? e.agent)); lastEnd = e; }
   }
   const open: Array<{ e: Ev; kind: "run" | "agent" }> = [];
   runs.forEach(e => open.push({ e, kind: "run" })); agents.forEach(e => open.push({ e, kind: "agent" }));
@@ -51,9 +51,14 @@ export function currentActivity(events: Ev[], nowMs: number, alive: (pid: number
       return base;
     }
     const idle = nowMs - Date.parse(e.ts);
-    const a: Activity = { state: "running", who: String(e.agent), batch: e.batch, step: "работи (генерира / проверява)", since: e.ts };
+    const stage = e.role === "generation" ? "генерира" : e.role === "review" ? "рецензира" : "работи";
+    // the agent handles a whole batch: the current product is NOT known, so only batch + stage are shown
+    const a: Activity = { state: "running", who: String(e.agent), batch: e.batch, step: e.batch ? `${stage} партидата (${e.total ?? "?"} продукта, текущият не е известен)` : `${stage} (партидата не е установена${e.note ? ": " + e.note : ""})`, since: e.ts };
     return idle > staleMs ? { ...a, state: "interrupted", note: `няма край на агента ${Math.round(idle / 60000)} мин` } : a;
   }
+  if (lastEnd?.type === "agent_stop") return lastEnd.ok === false
+    ? { state: "error", who: String(lastEnd.agent), batch: lastEnd.batch, step: "агентът приключи без резултат", note: String(lastEnd.note ?? ""), since: lastEnd.ts }
+    : { state: "idle", who: null, batch: lastEnd.batch, step: `последно: ${lastEnd.agent} приключи${lastEnd.detail ? " — " + lastEnd.detail : ""}`, since: lastEnd.ts };
   if (lastEnd) return lastEnd.ok === false
     ? { state: "error", who: `catalog ${lastEnd.command}`, batch: lastEnd.batch, step: "грешка", note: String(lastEnd.error ?? ""), since: lastEnd.ts }
     : { state: "idle", who: null, batch: lastEnd.batch, step: `последно: ${lastEnd.command} приключи${lastEnd.detail ? " — " + lastEnd.detail : ""}`, since: lastEnd.ts };

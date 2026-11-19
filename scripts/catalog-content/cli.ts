@@ -1,7 +1,8 @@
 /**
  * JOAN catalogue content pipeline. Run: corepack pnpm catalog <command> [options]
  *   audit   [--target local|dryrun]                    read-only audit → .catalog-work/audit/*
- *   batch   [--size 20] [--count N] [--sample N] [--ids 1,2] [--writers 3]   create writer batches from the queue
+ *   batch   [--size 20] [--count N] [--sample N] [--ids 1,2] [--writers 3] [--test]   create writer batches (b0001… real, t0001… with --test)
+ *   check   [--repair]                                  state.json ↔ batch files consistency (repair only syncs state)
  *   validate <batchId>                                  programmatic checks of output.json → validation.json
  *   import  <batchId> [--target dryrun|local] [--apply] [--backup <file.sql>]  single writer; default = rollback dry-run
  *   qa      [batchId...] [--target dryrun|local] [--http http://localhost:3000]  read-only post-import checks
@@ -11,7 +12,7 @@
  */
 import "dotenv/config";
 import { emit } from "./events";
-import { canGenerate, runCheckpointed, setStatus, type ProductState, type State } from "./state";
+import { adoptOrphans, applyReviews, canGenerate, checkConsistency, isBatchId, nextBatchId, runCheckpointed, setStatus, type BatchFiles, type ProductState, type State } from "./state";
 import fs from "node:fs";
 import path from "node:path";
 import mysql from "mysql2/promise";
@@ -128,18 +129,10 @@ const readQueue = (): QueueItem[] => fs.readFileSync(path.join(WORK, "audit", "q
 function batch() {
   const size = Number(opt("size") ?? 20), writers = Number(opt("writers") ?? 3), count = Number(opt("count") ?? 3), sample = opt("sample");
   const state = loadState();
-  // record reviewer rejections so they are retried (with reasons) and approvals are not re-generated
-  for (const d of fs.existsSync(BATCHES) ? fs.readdirSync(BATCHES) : []) {
-    const review = readJson<{ decisions?: Array<{ productId: number; decision: string; reasons?: string[] }> }>(path.join(BATCHES, d, "review.json"), {});
-    for (const dec of review.decisions ?? []) {
-      const s = state.products[dec.productId];
-      if (s?.batch !== d || !["generated", "rejected", "validation_failed"].includes(s.status)) continue;
-      if (dec.decision === "approve") { if (s.status === "generated") setStatus(state, dec.productId, { status: "approved" }); continue; }
-      const cause = (dec as { cause?: string }).cause;
-      const reasons = (dec.reasons ?? []).filter(r => !s.note?.includes(r)).map(r => cause ? `[${cause}] ${r}` : r);
-      if (reasons.length || s.status === "generated") setStatus(state, dec.productId, { status: s.status === "validation_failed" ? "validation_failed" : "rejected", note: [s.note, ...reasons].filter(Boolean).join("; ") });
-    }
-  }
+  const all = loadAllBatches();
+  const adopted = adoptOrphans(state, all); // crash recovery: a folder written without its state record
+  if (adopted.length) console.log(`Възстановени от прекъсване: ${adopted.length} продукта върнати в състоянието.`);
+  applyReviews(state, all); // rejections are retried with reasons; approvals are never regenerated
   const ids = opt("ids")?.split(",").map(Number);
   let pool = readQueue().filter(q => {
     if (!canGenerate(state.products[q.productId], MAX_ATTEMPTS)) return false;
@@ -156,16 +149,20 @@ function batch() {
     for (let i = 0; picked.length < Number(sample) && lists.some(l => l.length); i++) { const l = lists[i % lists.length]; const x = l.shift(); if (x) picked.push(x); }
     pool = picked;
   }
-  const existing = fs.existsSync(BATCHES) ? fs.readdirSync(BATCHES).filter(d => /^b\d+$/.test(d)).length : 0;
+  const kind = flag("test") ? "t" : "b";
+  const taken = new Set<string>();
   const created: string[] = [];
   for (let b = 0; b < count && pool.length; b++) {
     const items = pool.splice(0, size);
-    const id = `b${String(existing + b + 1).padStart(4, "0")}`;
+    const id = nextBatchId(kind, fs.existsSync(BATCHES) ? fs.readdirSync(BATCHES) : [], state, taken);
+    if (fs.existsSync(path.join(BATCHES, id))) throw new Error(`Партида ${id} вече съществува — отказвам да я презапиша.`);
+    taken.add(id);
     const withHistory = items.map(q => state.products[q.productId]?.note ? { ...q, previousRejection: state.products[q.productId].note } : q);
     writeJson(path.join(BATCHES, id, "input.json"), { batchId: id, writerSlot: (b % writers) + 1, createdAt: now(), items: withHistory });
     // compact view for the writer: only facts it may use (no snapshot, SKU or internal codes) — keeps tokens low
     writeJson(path.join(BATCHES, id, "writer.json"), { batchId: id, writer: (b % writers) + 1, items: withHistory.map(q => compactSource(q)) });
     for (const q of items) setStatus(state, q.productId, { status: "batched", batch: id, attempts: (state.products[q.productId]?.attempts ?? 0) + 1, note: undefined });
+    writeJson(STATE_FILE, state); // checkpoint after every batch: folder and state are never more than one batch apart
     created.push(`${id} (${items.length} продукта, writer ${(b % writers) + 1})`);
   }
   writeJson(STATE_FILE, state);
@@ -178,7 +175,22 @@ function compactSource(q: QueueItem & { previousRejection?: string }) {
   return { productId: q.productId, name: s.name, ...(s.brand ? { brand: s.brand } : {}), category: s.category, description: s.description.slice(0, 2000), features: s.features.filter(f => !IDENTITY_LINE.test(f)), ...(q.previousRejection ? { previousRejection: q.previousRejection.slice(0, 700) } : {}) };
 }
 
+function loadAllBatches(): BatchFiles[] {
+  const f = (d: string, n: string) => readJson<any>(path.join(BATCHES, d, n), undefined);
+  return (fs.existsSync(BATCHES) ? fs.readdirSync(BATCHES) : []).filter(d => fs.statSync(path.join(BATCHES, d)).isDirectory()).map(d => ({ id: d, input: f(d, "input.json"), writer: f(d, "writer.json"), output: f(d, "output.json"), validation: f(d, "validation.json"), review: f(d, "review.json") }));
+}
+
+/** Read-only consistency report; --repair only syncs state.json with files that already exist (orphans, recorded reviews). */
+function check() {
+  const state = loadState(); const all = loadAllBatches();
+  if (flag("repair")) { const a = adoptOrphans(state, all), r = applyReviews(state, all); if (a.length || r) writeJson(STATE_FILE, state); console.log(`Поправено: ${a.length} осиротели, ${r} решения на рецензента.`); }
+  const problems = checkConsistency(state, all);
+  console.log(problems.length ? `Несъответствия (${problems.length}):\n${problems.join("\n")}` : `Съгласувано: ${all.length} партиди, ${Object.keys(state.products).length} продукта.`);
+  if (problems.length) process.exitCode = 1;
+}
+
 function loadBatch(id: string) {
+  if (!isBatchId(id)) throw new Error(`Невалиден ID на партида: ${id}`);
   const dir = path.join(BATCHES, id);
   const input = readJson<{ batchId: string; items: QueueItem[] }>(path.join(dir, "input.json"));
   if (!input) throw new Error(`Партида ${id} не съществува.`);
@@ -466,7 +478,7 @@ SELECT SUM(ok = 1) AS applied, SUM(ok = 0) AS conflicts, COUNT(*) AS total FROM 
 // shows who works on what on the monitoring page (.catalog-work/activity.json); without --agent it clears the entry
 function activity() { writeJson(path.join(WORK, "activity.json"), opt("agent") ? { agent: opt("agent"), batch: opt("batch"), productId: opt("product") ? Number(opt("product")) : undefined, step: opt("step"), at: now() } : { agent: null, at: now() }); }
 const commands: Record<string, () => unknown> = {
-  activity,
+  activity, check,
   audit, batch, status, export: exportPatch,
   validate: () => validate(positional[0]),
   import: () => importBatch(positional[0]),

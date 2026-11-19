@@ -13,7 +13,7 @@ import { currentActivity, readEvents } from "./events";
 const pidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } };
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
-const WORK = path.join(ROOT, ".catalog-work");
+const WORK = process.env.CATALOG_WORK_DIR || path.join(ROOT, ".catalog-work"); // override only for demos on a copy of the data
 const PORT = Number(process.env.CATALOG_DASHBOARD_PORT ?? 3200);
 const SHOP = process.env.CATALOG_SHOP_URL ?? "http://localhost:3100";
 const rj = <T,>(f: string, d: T): T => { try { return JSON.parse(fs.readFileSync(f, "utf8")) as T; } catch { return d; } };
@@ -38,7 +38,7 @@ async function snapshot() {
   const batchesDir = path.join(WORK, "batches");
   const batches: any[] = [];
   const products: any[] = [];
-  for (const id of fs.existsSync(batchesDir) ? fs.readdirSync(batchesDir).filter(d => /^b\d+$/.test(d)).sort() : []) {
+  for (const id of fs.existsSync(batchesDir) ? fs.readdirSync(batchesDir).filter(d => /^[bt]\d{4,}$/.test(d)).sort() : []) {
     const dir = path.join(batchesDir, id);
     const input = rj<any>(path.join(dir, "input.json"), { items: [] });
     const output = rj<any>(path.join(dir, "output.json"), { items: [] });
