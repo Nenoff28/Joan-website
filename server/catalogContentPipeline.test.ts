@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bathCategoryIds, classifyProduct, duplicateTexts, fieldProblems, validateGenerated, type CategoryRow, type Generated, type ProductRow } from "../scripts/catalog-content/rules";
+import { bathCategoryIds, classifyProduct, duplicateTexts, fieldProblems, ungroundedLatin, validateGenerated, type CategoryRow, type Generated, type ProductRow } from "../scripts/catalog-content/rules";
 
 const cat = (id: number, name: string, extra: Partial<CategoryRow> = {}): CategoryRow => ({ id, name, slug: null, parentId: null, legacyCategoryId: null, legacyParentCategoryId: null, isActive: true, isArchived: false, ...extra });
 const categories: CategoryRow[] = [
@@ -56,6 +56,15 @@ describe("catalogue content selection", () => {
     expect(problems.features).toBeUndefined(); // bullet lines already render as technical data
   });
 
+  it("treats the OpenCart template meta description as invalid", () => {
+    expect(fieldProblems({ ...good, legacyMetaDescriptionBg: "Бормашина X 500W от категория Бормашини | Инструменти - на топ цена в Joan.bg" }).seo_description).toContain("шаблонно");
+  });
+
+  it("excludes bath-named categories outside the tree (Лири за баня) as primary or linked category", () => {
+    const named = new Set([60100]);
+    expect(classifyProduct(good, ctx({ bathNamedIds: named }))).toEqual({ eligible: false, reason: "изключена категория „… за баня“ (напр. Лири за баня)" });
+  });
+
   it("flags over-limit SEO fields and store name", () => {
     expect(fieldProblems({ ...good, legacyMetaTitleBg: "x".repeat(61) }).seo_title).toContain(">60");
     expect(fieldProblems({ ...good, legacyMetaTitleBg: "Бормашина | ЖОАН" }).seo_title).toBe("съдържа името на магазина");
@@ -77,6 +86,7 @@ describe("generated content validation", () => {
 
   it("passes grounded content", () => expect(validateGenerated(gen, src).errors).toEqual([]));
   it("rejects invented numbers", () => expect(validateGenerated({ ...gen, features: [...gen.features, "Тегло: 0.4 кг"] }, src).errors.join()).toContain("0.4"));
+  it("treats ®/™ as part of the same brand name", () => expect(ungroundedLatin("лепило SikaCeram-225", "Лепило SikaCeram®-225")).toEqual([]));
   it("rejects brands not in the catalogue", () => expect(validateGenerated({ ...gen, keywords: gen.keywords + ", ренде Stanley" }, src).errors.join()).toContain("Stanley"));
   it("rejects clichés, store name, source URLs and model lines", () => {
     const errors = validateGenerated({ ...gen, description: gen.description + " Перфектен избор.", seo_title: "Ренде ЖОАН", source_urls: ["https://x.bg"], features: ["Модел: 1523"] }, src).errors.join();
@@ -89,6 +99,14 @@ describe("generated content validation", () => {
     const errors = validateGenerated({ ...gen, description: gen.description + " Предлага се в категория ръчни инструменти от серията DECOREX." }, src).errors.join();
     expect(errors).toContain("каталога/категорията");
     expect(errors).toContain("серия");
+  });
+  it("rejects meaningless features, buyer advice and commercial text", () => {
+    const errors = validateGenerated({ ...gen, features: ["Характеристика: алуминиева", "Дръжка: Дръжка", "Размери: 250 х 40 мм", "Размери: 250 х 40 мм"], description: gen.description + " Проверете размера преди поръчка. Цената е изгодна." }, src).errors.join();
+    expect(errors).toContain("безсмислен етикет");
+    expect(errors).toContain("еднакви");
+    expect(errors).toContain("повторена");
+    expect(errors).toContain("съвет към купувача");
+    expect(errors).toContain("търговска информация");
   });
   it("rejects over-limit SEO title", () => expect(validateGenerated({ ...gen, seo_title: "Ренде ".repeat(15) }, src).errors.join()).toContain("60"));
   it("detects duplicates across products", () => expect(duplicateTexts([gen, { ...gen, productId: 11 }]).length).toBe(3));

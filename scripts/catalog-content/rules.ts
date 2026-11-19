@@ -59,6 +59,11 @@ export const norm = (value: string | null | undefined) => strip(value).toLocaleL
 const IDENTITY_LABELS = /^(модел|model|вътрешен код|internal code|категория|category)\s*:/i;
 const PLACEHOLDER = /няма информация|не е налично|не е налична|няма данни|неизвестно|lorem ipsum/i;
 const STORE_NAME = /жоан|joan/i;
+/** OpenCart auto-generated meta description: "<name> от категория <X> | <Y> - на топ цена в Joan.bg". */
+export const TEMPLATE_SEO_DESCRIPTION = /на топ цена в joan.bg/i;
+const GENERIC_FEATURE_LABEL = /^(характеристика|характеристики|особеност|особености|параметър|параметри|други|друго|информация|описание|предимство|предимства|свойство|детайл)$/i;
+const BUYER_ADVICE = /проверете|при избор|препоръчваме|препоръчително е|уверете се|не забравяйте|изберете|поръчайте/gi;
+const COMMERCIAL = /(?<![а-яА-Я])цена(та)?(?![а-яА-Я])|наличност|доставк[аи]|гаранци[яи]|промоци[яи]|отстъпк[аи]/gi;
 
 export function parseFeatures(featuresJson: string): string[] {
   try {
@@ -92,6 +97,7 @@ export function fieldProblems(p: ProductRow): Partial<Record<ContentField, strin
   else if (/<[^>]+>/.test(t)) out.seo_title = "HTML";
   const sd = (p.legacyMetaDescriptionBg ?? "").trim();
   if (!sd) out.seo_description = "липсва";
+  else if (TEMPLATE_SEO_DESCRIPTION.test(sd)) out.seo_description = "шаблонно SEO описание („… на топ цена в Joan.bg“)";
   else if (sd.length > 200) out.seo_description = `${sd.length} знака (>200)`;
   else if (norm(sd) === name || norm(sd) === norm(t)) out.seo_description = "повтаря името/заглавието";
   else if (sd.length < 50) out.seo_description = "под 50 знака";
@@ -114,9 +120,10 @@ export function classifyProduct(p: ProductRow, ctx: {
   if (!p.isActive) return { eligible: false, reason: "непубликуван/скрит" };
   if (!category) return { eligible: false, reason: "липсва основна категория" };
   if (!category.isActive || category.isArchived) return { eligible: false, reason: "основната категория е скрита/архивирана" };
+  if (ctx.bathNamedIds.has(p.categoryId)) return { eligible: false, reason: "изключена категория „… за баня“ (напр. Лири за баня)" };
   if (ctx.bathIds.has(p.categoryId)) return { eligible: false, reason: "Баня (основна категория)" };
   if (ctx.linkedCategoryIds.some(id => ctx.bathIds.has(id))) return { eligible: false, reason: "Баня (допълнителна категория)" };
-  if (ctx.linkedCategoryIds.some(id => ctx.bathNamedIds.has(id))) return { eligible: false, reason: "категория „… за баня“ извън дървото Баня (чака решение)" };
+  if (ctx.linkedCategoryIds.some(id => ctx.bathNamedIds.has(id))) return { eligible: false, reason: "изключена категория „… за баня“ (напр. Лири за баня)" };
   if (ctx.aiStatus === "published") return { eligible: false, reason: "вече обработен (AI published)" };
   if (ctx.aiStatus === "generated" || ctx.aiStatus === "reviewed") return { eligible: false, reason: `чакаща чернова в админа (${ctx.aiStatus})` };
   if (ctx.manuallyEdited) return { eligible: false, reason: "ръчно редактиран от администратор" };
@@ -141,9 +148,9 @@ export function ungroundedNumbers(text: string, source: string) {
 
 /** Latin words (brands, models, technologies) in the output must exist in the source. */
 export function ungroundedLatin(text: string, source: string) {
-  const src = source.toLowerCase();
+  const src = source.toLowerCase().replace(/[®™©]/g, ""); // "SikaCeram®-225" and "SikaCeram-225" are the same name
   const units = /^(mm|cm|m2|m3|kg|kw|hz|ml|mah|ah|nm|rpm|min|max|led|usb|ip\d{2})$/i;
-  return Array.from(new Set((text.match(/[A-Za-z][A-Za-z0-9+\-]{1,}/g) ?? []).filter(w => !units.test(w) && !src.includes(w.toLowerCase()))));
+  return Array.from(new Set((text.replace(/[®™©]/g, "").match(/[A-Za-z][A-Za-z0-9+\-]{1,}/g) ?? []).filter(w => !units.test(w) && !src.includes(w.toLowerCase()))));
 }
 
 export function validateGenerated(gen: Generated, src: SourceProduct): { errors: string[]; warnings: string[] } {
@@ -153,7 +160,8 @@ export function validateGenerated(gen: Generated, src: SourceProduct): { errors:
   const allowedKeys = new Set(["productId", "description", "features", "seo_title", "seo_description", "keywords", "source_urls", "confidence"]);
   const extra = Object.keys(gen).filter(k => !allowedKeys.has(k));
   if (extra.length) errors.push(`непознати полета: ${extra.join(", ")}`);
-  const source = [src.name, src.brand, src.category, src.description, ...src.features].filter(Boolean).join(" \n ");
+  // internal model/code lines are not facts: their numbers must not "ground" invented sizes
+  const source = [src.name, src.brand, src.category, src.description, ...src.features.filter(f => !IDENTITY_LABELS.test(f))].filter(Boolean).join(" \n ");
   const output = [gen.description, gen.seo_title, gen.seo_description, gen.keywords, ...(gen.features ?? [])].join(" \n ");
   const badNums = ungroundedNumbers(output, source);
   if (badNums.length) errors.push(`числа, които ги няма в каталога: ${badNums.join(", ")}`);
@@ -161,6 +169,15 @@ export function validateGenerated(gen: Generated, src: SourceProduct): { errors:
   if (badLatin.length) errors.push(`латински думи/марки, които ги няма в каталога: ${badLatin.join(", ")}`);
   for (const f of gen.features ?? []) if (!/^[^:]{2,72}:\s*\S/.test(f)) errors.push(`характеристика не е „Характеристика: Стойност“: ${f}`);
   if ((gen.features ?? []).some(f => IDENTITY_LABELS.test(f))) errors.push("features не трябва да съдържа модел/вътрешен код/категория");
+  const seenFeatures = new Set<string>();
+  for (const f of gen.features ?? []) {
+    const [label, ...rest] = f.split(":"); const value = rest.join(":").trim();
+    if (GENERIC_FEATURE_LABEL.test(label.trim())) errors.push(`безсмислен етикет на характеристика: ${f}`);
+    if (norm(label) === norm(value)) errors.push(`етикетът и стойността са еднакви: ${f}`);
+    if (norm(value) === norm(src.name)) errors.push(`характеристиката повтаря името: ${f}`);
+    if (seenFeatures.has(norm(f))) errors.push(`повторена характеристика: ${f}`);
+    seenFeatures.add(norm(f));
+  }
   const lower = output.toLocaleLowerCase("bg-BG");
   const cliches = CLICHES.filter(c => lower.includes(c));
   if (cliches.length) errors.push(`рекламни клишета: ${cliches.join(", ")}`);
@@ -169,6 +186,11 @@ export function validateGenerated(gen: Generated, src: SourceProduct): { errors:
   const sourceLower = source.toLocaleLowerCase("bg-BG");
   const meta = (prose.match(/категори[яиите]+|каталог|предлага се|намира се в|от групата на|част от групата|в нашия|онлайн магазин/gi) ?? []).filter(m => !sourceLower.includes(m.toLowerCase()));
   if (meta.length) errors.push(`текст за каталога/категорията вместо за продукта: ${Array.from(new Set(meta.map(m => m.toLowerCase()))).join(", ")}`);
+  const advice = (prose.match(BUYER_ADVICE) ?? []).filter(m => !sourceLower.includes(m.toLowerCase()));
+  if (advice.length) errors.push(`съвет към купувача вместо факт: ${advice.join(", ")}`);
+  const commercial = output.match(COMMERCIAL);
+  if (commercial) errors.push(`търговска информация (цена/наличност/доставка): ${Array.from(new Set(commercial.map(c => c.toLowerCase()))).join(", ")}`);
+  if (strip(gen.description).length < 40) errors.push("description е под 40 знака");
   const loose = ["серия", "серията"].filter(w => lower.includes(w) && !sourceLower.includes(w));
   if (loose.length) errors.push(`„${loose[0]}“ я няма в каталога`);
   if (/[a-zа-я]/i.test(gen.description) && !/[а-я]/i.test(gen.description)) errors.push("description не е на български");

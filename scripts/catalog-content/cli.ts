@@ -6,6 +6,7 @@
  *   import  <batchId> [--target dryrun|local] [--apply] [--backup <file.sql>]  single writer; default = rollback dry-run
  *   qa      [batchId...] [--target dryrun|local] [--http http://localhost:3000]  read-only post-import checks
  *   status                                              progress summary
+ *   export  [--target local|dryrun] [--out dir]          guarded SQL patch for the live DB (not executed)
  * Generation and semantic review are done by Claude Code subagents (see .claude/agents/joan-*.md).
  */
 import "dotenv/config";
@@ -26,7 +27,7 @@ type Target = keyof typeof DB_NAMES;
 // ---------- args / io ----------
 const argv = process.argv.slice(2);
 const command = argv[0];
-const VALUE_OPTS = new Set(["--target", "--size", "--count", "--sample", "--ids", "--writers", "--backup", "--http"]);
+const VALUE_OPTS = new Set(["--target", "--size", "--count", "--sample", "--ids", "--writers", "--backup", "--http", "--out"]);
 const positional = argv.slice(1).filter((a, i, all) => !a.startsWith("--") && !VALUE_OPTS.has(all[i - 1]));
 const opt = (name: string) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
 const flag = (name: string) => argv.includes(`--${name}`);
@@ -138,7 +139,8 @@ function batch() {
       const s = state.products[dec.productId];
       if (s?.batch !== d || !["generated", "rejected", "validation_failed"].includes(s.status)) continue;
       if (dec.decision === "approve") { if (s.status === "generated") setStatus(state, dec.productId, { status: "approved" }); continue; }
-      const reasons = (dec.reasons ?? []).filter(r => !s.note?.includes(r));
+      const cause = (dec as { cause?: string }).cause;
+      const reasons = (dec.reasons ?? []).filter(r => !s.note?.includes(r)).map(r => cause ? `[${cause}] ${r}` : r);
       if (reasons.length || s.status === "generated") setStatus(state, dec.productId, { status: s.status === "validation_failed" ? "validation_failed" : "rejected", note: [s.note, ...reasons].filter(Boolean).join("; ") });
     }
   }
@@ -147,7 +149,7 @@ function batch() {
     const s = state.products[q.productId];
     return !s || ((["rejected", "validation_failed", "failed"].includes(s.status) || (s.status === "skipped" && s.note?.startsWith("конфликт"))) && s.attempts < MAX_ATTEMPTS);
   });
-  if (ids) pool = pool.filter(q => ids.includes(q.productId));
+  if (ids) { const byId = new Map(pool.map(q => [q.productId, q])); pool = ids.map(id => byId.get(id)).filter((q): q is QueueItem => Boolean(q)); } // keep the given order
   if (sample) { // spread across root categories for representative tests
     const byRoot = new Map<number, QueueItem[]>();
     for (const q of pool) byRoot.set(q.rootCategoryId, [...(byRoot.get(q.rootCategoryId) ?? []), q]);
@@ -163,11 +165,19 @@ function batch() {
     const id = `b${String(existing + b + 1).padStart(4, "0")}`;
     const withHistory = items.map(q => state.products[q.productId]?.note ? { ...q, previousRejection: state.products[q.productId].note } : q);
     writeJson(path.join(BATCHES, id, "input.json"), { batchId: id, writerSlot: (b % writers) + 1, createdAt: now(), items: withHistory });
+    // compact view for the writer: only facts it may use (no snapshot, SKU or internal codes) — keeps tokens low
+    writeJson(path.join(BATCHES, id, "writer.json"), { batchId: id, writer: (b % writers) + 1, items: withHistory.map(q => compactSource(q)) });
     for (const q of items) setStatus(state, q.productId, { status: "batched", batch: id, attempts: (state.products[q.productId]?.attempts ?? 0) + 1, note: undefined });
     created.push(`${id} (${items.length} продукта, writer ${(b % writers) + 1})`);
   }
   writeJson(STATE_FILE, state);
   console.log(created.length ? `Създадени партиди:\n${created.join("\n")}` : "Няма нови продукти за партиди.");
+}
+
+const IDENTITY_LINE = /^(модел|model|вътрешен код|internal code|категория|category)s*:/i;
+function compactSource(q: QueueItem & { previousRejection?: string }) {
+  const s = q.source;
+  return { productId: q.productId, name: s.name, ...(s.brand ? { brand: s.brand } : {}), category: s.category, description: s.description.slice(0, 2000), features: s.features.filter(f => !IDENTITY_LINE.test(f)), ...(q.previousRejection ? { previousRejection: q.previousRejection.slice(0, 700) } : {}) };
 }
 
 function loadBatch(id: string) {
@@ -203,6 +213,8 @@ function validate(id: string) {
   });
   for (const r of results) setStatus(state, r.productId, { status: r.ok ? "generated" : "validation_failed", note: r.errors.join("; ") || undefined });
   writeJson(path.join(dir, "validation.json"), { batchId: id, at: now(), passed: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok).length, results });
+  // single compact file for the reviewer: catalogue facts + generated text + programmatic findings
+  writeJson(path.join(dir, "review-packet.json"), { batchId: id, items: input.items.map(q => { const r = results.find(x => x.productId === q.productId)!; const g = byId.get(q.productId); return { productId: q.productId, data: compactSource(q), generated: g ? { description: g.description, features: g.features, seo_title: g.seo_title, seo_description: g.seo_description, keywords: g.keywords, confidence: g.confidence } : null, programErrors: r.errors, warnings: r.warnings }; }) });
   writeJson(STATE_FILE, state);
   console.log(`${id}: ${results.filter(r => r.ok).length} минават, ${results.filter(r => !r.ok).length} отхвърлени програмно.`);
   for (const r of results.filter(x => !x.ok)) console.log(`  ✗ ${r.productId}: ${r.errors.join("; ")}`);
@@ -368,8 +380,91 @@ function status() {
   console.log(JSON.stringify({ eligibleAtLastAudit: summary.eligible ?? null, tracked: Object.keys(state.products).length, byStatus: counts }, null, 2));
 }
 
+/**
+ * Builds a guarded patch for the live database (Manus TiDB) from content already imported into a local target.
+ * Every row is applied only if the live product still has the exact pre-import values and is still eligible;
+ * everything else is reported as a conflict. Never a whole-database import. Nothing is executed here.
+ */
+async function exportPatch() {
+  const t = target("local");
+  const outDir = opt("out") ?? path.join(WORK, "export", `${t}-${now().slice(0, 19).replace(/[:T]/g, "-")}`);
+  const conn = await connect(t, "read");
+  try {
+    const ctx = await loadContext(conn);
+    const rowsToShip = await rows<Record<string, any>>(conn, `SELECT p.id, p.slug, p.name, p.categoryId, p.description, p.featuresJson, p.legacyMetaTitleBg, p.legacyMetaDescriptionBg, p.legacySeoKeywordBg,
+      b.description AS oldDescription, b.featuresJson AS oldFeaturesJson, b.seoTitle AS oldTitle, b.seoDescription AS oldSeo, b.keywords AS oldKeywords, a.aiConfidence, a.aiFeatures, a.aiModel
+      FROM catalogue_products p JOIN catalogue_product_ai_content a ON a.productId = p.id AND a.aiProvider = 'claude-code' AND a.aiStatus = 'published'
+      JOIN catalogue_product_ai_backups b ON b.productId = p.id ORDER BY p.id`);
+    const cols = [["description", "description", "oldDescription"], ["features", "featuresJson", "oldFeaturesJson"], ["title", "legacyMetaTitleBg", "oldTitle"], ["seo", "legacyMetaDescriptionBg", "oldSeo"], ["keywords", "legacySeoKeywordBg", "oldKeywords"]] as const;
+    const patch = rowsToShip.map(r => ({
+      id: r.id, slug: r.slug, name: r.name, categoryId: r.categoryId, aiConfidence: r.aiConfidence, aiModel: r.aiModel, aiFeatures: r.aiFeatures,
+      expected: Object.fromEntries(cols.map(([k, , old]) => [k, r[old] ?? null])),
+      set: Object.fromEntries(cols.filter(([, cur, old]) => (r[cur] ?? null) !== (r[old] ?? null)).map(([k, cur]) => [k, r[cur]])),
+    })).filter(p => Object.keys(p.set).length);
+    const e = (v: unknown) => mysql.escape((v ?? null) as string | number | null);
+    const bath = Array.from(ctx.bathIds).concat(Array.from(ctx.bathNamedIds)).join(",");
+    const values = patch.map(p => `(${[p.id, p.slug, p.name, p.categoryId, ...cols.map(([k]) => p.expected[k]), ...cols.flatMap(([k]) => [k in p.set ? 1 : 0, p.set[k as keyof typeof p.set] ?? null]), p.aiFeatures, p.aiConfidence, p.aiModel].map(e).join(", ")})`);
+    const guard = `p.slug = e.slug AND p.name = e.name AND p.categoryId = e.categoryId AND p.isActive = 1 AND p.isArchived = 0
+    AND p.description <=> e.old_description AND p.featuresJson <=> e.old_features AND p.legacyMetaTitleBg <=> e.old_title AND p.legacyMetaDescriptionBg <=> e.old_seo AND p.legacySeoKeywordBg <=> e.old_keywords
+    AND NOT EXISTS (SELECT 1 FROM catalogue_product_category_links l WHERE l.productId = p.id AND l.categoryId IN (${bath}))
+    AND NOT EXISTS (SELECT 1 FROM catalogue_product_ai_content a WHERE a.productId = p.id AND a.aiStatus IN ('generated','reviewed','published'))
+    AND NOT EXISTS (SELECT 1 FROM admin_activities x WHERE x.entityType = 'product' AND x.entityId = p.id AND x.action = 'product.updated')`;
+    const sql = `-- JOAN guarded content patch · ${now()} · source: ${DB_NAMES[t]} · ${patch.length} products
+-- Changes ONLY description, featuresJson, legacyMetaTitleBg, legacyMetaDescriptionBg, legacySeoKeywordBg
+-- and only where the live row still has the exact pre-import values and is still published/eligible.
+-- Prices, stock, names, SKU, images, categories, slugs and publication status are never written.
+-- Review the conflict report (step 1) and the summary (step 6) before COMMIT. To abort: ROLLBACK.
+SET NAMES utf8mb4;
+START TRANSACTION;
+DROP TEMPORARY TABLE IF EXISTS joan_patch;
+CREATE TEMPORARY TABLE joan_patch (
+  id INT PRIMARY KEY, slug VARCHAR(160), name VARCHAR(500), categoryId INT,
+  old_description MEDIUMTEXT, old_features MEDIUMTEXT, old_title VARCHAR(500), old_seo MEDIUMTEXT, old_keywords VARCHAR(255),
+  set_description TINYINT, new_description MEDIUMTEXT, set_features TINYINT, new_features MEDIUMTEXT, set_title TINYINT, new_title VARCHAR(500),
+  set_seo TINYINT, new_seo MEDIUMTEXT, set_keywords TINYINT, new_keywords VARCHAR(255),
+  ai_features MEDIUMTEXT, ai_confidence VARCHAR(8), ai_model VARCHAR(160), ok TINYINT NOT NULL DEFAULT 0
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+INSERT INTO joan_patch (id, slug, name, categoryId, old_description, old_features, old_title, old_seo, old_keywords, set_description, new_description, set_features, new_features, set_title, new_title, set_seo, new_seo, set_keywords, new_keywords, ai_features, ai_confidence, ai_model) VALUES
+${values.join(",\n")};
+-- 1. decide which rows are safe (evaluated once, before any change)
+UPDATE joan_patch e JOIN catalogue_products p ON p.id = e.id SET e.ok = 1 WHERE ${guard};
+-- 2. conflict report
+SELECT e.id, e.slug, CASE WHEN e.ok = 1 THEN 'ok' WHEN p.id IS NULL THEN 'missing' WHEN p.slug <> e.slug OR p.name <> e.name THEN 'identity changed'
+  WHEN p.isActive <> 1 OR p.isArchived <> 0 THEN 'not published' WHEN p.categoryId <> e.categoryId THEN 'category changed'
+  WHEN NOT (p.description <=> e.old_description AND p.featuresJson <=> e.old_features AND p.legacyMetaTitleBg <=> e.old_title AND p.legacyMetaDescriptionBg <=> e.old_seo AND p.legacySeoKeywordBg <=> e.old_keywords) THEN 'content changed'
+  ELSE 'excluded (bath link / existing AI content / manual edit)' END AS status
+FROM joan_patch e LEFT JOIN catalogue_products p ON p.id = e.id WHERE e.ok = 0;
+-- 3. backups of the live values (used by /admin/ai-content "Възстанови")
+INSERT INTO catalogue_product_ai_backups (productId, description, featuresJson, seoTitle, seoDescription, keywords, restoredAt)
+SELECT p.id, p.description, p.featuresJson, p.legacyMetaTitleBg, p.legacyMetaDescriptionBg, p.legacySeoKeywordBg, NULL FROM catalogue_products p JOIN joan_patch e ON e.id = p.id WHERE e.ok = 1
+ON DUPLICATE KEY UPDATE description = IF(restoredAt IS NULL, catalogue_product_ai_backups.description, VALUES(description)), featuresJson = IF(restoredAt IS NULL, catalogue_product_ai_backups.featuresJson, VALUES(featuresJson)),
+  seoTitle = IF(restoredAt IS NULL, catalogue_product_ai_backups.seoTitle, VALUES(seoTitle)), seoDescription = IF(restoredAt IS NULL, catalogue_product_ai_backups.seoDescription, VALUES(seoDescription)),
+  keywords = IF(restoredAt IS NULL, catalogue_product_ai_backups.keywords, VALUES(keywords)), restoredAt = NULL;
+-- 4. content update (allowed columns only)
+UPDATE catalogue_products p JOIN joan_patch e ON e.id = p.id SET
+  p.description = IF(e.set_description = 1, e.new_description, p.description), p.featuresJson = IF(e.set_features = 1, e.new_features, p.featuresJson),
+  p.legacyMetaTitleBg = IF(e.set_title = 1, e.new_title, p.legacyMetaTitleBg), p.legacyMetaDescriptionBg = IF(e.set_seo = 1, e.new_seo, p.legacyMetaDescriptionBg),
+  p.legacySeoKeywordBg = IF(e.set_keywords = 1, e.new_keywords, p.legacySeoKeywordBg)
+WHERE e.ok = 1;
+-- 5. mark as processed so the pipeline and the admin AI screen see it
+INSERT INTO catalogue_product_ai_content (productId, aiProvider, aiModel, aiStatus, aiDescription, aiFeatures, aiSeoTitle, aiSeoDescription, aiKeywords, aiSourceUrls, aiConfidence, aiGeneratedAt, aiSearchCount)
+SELECT p.id, 'claude-code', e.ai_model, 'published', p.description, e.ai_features, p.legacyMetaTitleBg, p.legacyMetaDescriptionBg, p.legacySeoKeywordBg, '[]', e.ai_confidence, NOW(), 0 FROM catalogue_products p JOIN joan_patch e ON e.id = p.id WHERE e.ok = 1
+ON DUPLICATE KEY UPDATE aiProvider = VALUES(aiProvider), aiModel = VALUES(aiModel), aiStatus = 'published', aiDescription = VALUES(aiDescription), aiFeatures = VALUES(aiFeatures), aiSeoTitle = VALUES(aiSeoTitle), aiSeoDescription = VALUES(aiSeoDescription), aiKeywords = VALUES(aiKeywords), aiSourceUrls = '[]', aiConfidence = VALUES(aiConfidence), aiError = NULL, aiGeneratedAt = NOW();
+-- 6. summary
+SELECT SUM(ok = 1) AS applied, SUM(ok = 0) AS conflicts, COUNT(*) AS total FROM joan_patch;
+-- Review the results above, then run COMMIT; (or ROLLBACK; to undo everything).
+`;
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, "patch.sql"), sql);
+    // read-only rehearsal: same statements, always rolled back — run this against the live DB first to see the conflict report
+    fs.writeFileSync(path.join(outDir, "patch-preview.sql"), `${sql}ROLLBACK;\n`);
+    writeJson(path.join(outDir, "patch.json"), { createdAt: now(), source: DB_NAMES[t], products: patch.map(({ aiFeatures, ...rest }) => rest) });
+    console.log(`Export: ${patch.length} продукта → ${outDir} (patch-preview.sql = само отчет + ROLLBACK; patch.sql = запис след ръчен COMMIT; patch.json). Нищо не е изпълнено.`);
+  } finally { await conn.end(); }
+}
+
 const commands: Record<string, () => unknown> = {
-  audit, batch, status,
+  audit, batch, status, export: exportPatch,
   validate: () => validate(positional[0]),
   import: () => importBatch(positional[0]),
   qa: () => qa(positional),
