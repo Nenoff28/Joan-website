@@ -56,6 +56,11 @@ const catalogueLogoRefinementBrands = new Set(["Bertani", "Cerva", "CetaForm", "
 const joanLogoUrl = "/media/joan-existing-logo_61725b9d.webp";
 
 /** Manufacturer logo, or the JOAN logo for house-brand products that have no manufacturer record. */
+/** Prefix the "Промо" label only when the stored discount text (e.g. "-20%") does not already say it ("Промоция"). */
+export function discountBadgeText(promoLabel: string, discount: string) {
+  return /промо|promo/i.test(discount) ? discount : `${promoLabel} ${discount}`;
+}
+
 export function brandLogoFor(product: Pick<Product, "brand" | "brandLogo">) {
   return product.brandLogo ?? ((product.brand || "ЖОАН") === "ЖОАН" ? joanLogoUrl : undefined);
 }
@@ -412,7 +417,7 @@ export function ProductCard({ product, compact = false }: { product: StorefrontP
   return (
     <article className={`product-card ${compact ? "product-card-compact" : ""}${needsLogoRefinement ? " has-refined-catalogue-logo" : ""}`}>
       <div className="product-image-box">
-        {product.discount && <span className="discount-tag">{t("promo")} {product.discount}</span>}
+        {product.discount && <span className="discount-tag">{discountBadgeText(t("promo"), product.discount)}</span>}
         <button type="button" aria-label={`${t("favorites")}: ${product.name}`} aria-pressed={favorite} className={`product-icon-button ${favorite ? "is-favorite" : ""}`} onClick={handleFavorite}><Heart size={18} fill={favorite ? "currentColor" : "none"} /></button>
         <Link href={`/product/${product.slug}`}><img src={publicMediaUrl(product.image)} alt={product.imageAlt || product.name} loading="lazy" decoding="async" /></Link>
       </div>

@@ -2,7 +2,7 @@ import { publicMediaUrl } from "@/lib/media";
 import { displayPrice } from "@/lib/price";
 import { store } from "@/lib/storeData";
 /** DESIGN REMINDER — Product truth comes first: complete image, price/inquiry state, manufacturer identity and useful catalogue alternatives. */
-import { Breadcrumbs, brandLogoFor, JsonLd, Layout, PageMeta, ProductCard, SectionHeading, toastAddedToCart } from "@/components/Storefront";
+import { Breadcrumbs, brandLogoFor, discountBadgeText, JsonLd, Layout, PageMeta, ProductCard, SectionHeading, toastAddedToCart } from "@/components/Storefront";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useFavorites } from "@/contexts/FavoritesContext";
 import { useCart } from "@/contexts/CartContext";
@@ -87,7 +87,7 @@ export default function Product() {
         <Breadcrumbs items={[{ label: category?.label || (language === "en" ? "Catalogue" : "Каталог"), href: `/category/${product.category}` }, { label: product.name }]} />
         <section className="product-detail">
           <div className="product-gallery" style={{ background: "#ffffff" }}>
-            <div className="gallery-accent">{product.discount ? `${t("promo")} ${product.discount}` : availabilityLabel}</div>
+            <div className="gallery-accent">{product.discount ? discountBadgeText(t("promo"), product.discount) : availabilityLabel}</div>
             <button type="button" className="gallery-stage" onClick={() => setIsZoomed(true)} aria-label={language === "en" ? "Zoom product image" : "Приближете снимката на продукта"}><img src={publicMediaUrl(activeImage)} alt={product.imageAlt || product.name} /><span><ZoomIn size={16} /> {language === "en" ? "Zoom" : "Приближи"}</span></button>
             <div className="gallery-thumbs" aria-label={language === "en" ? "Product gallery" : "Галерия на продукта"}>{product.gallery.map((image, index) => <button type="button" key={`${image}-${index}`} onClick={() => setSelectedImage(index)} className={selectedImage === index ? "is-active" : ""} aria-label={language === "en" ? `Image ${index + 1} of ${product.gallery.length}` : `Снимка ${index + 1} от ${product.gallery.length}`} aria-pressed={selectedImage === index}><img src={publicMediaUrl(image)} alt={`${product.name} — ${language === "en" ? `image ${index + 1}` : `снимка ${index + 1}`}`} /><span>{String(index + 1).padStart(2, "0")}</span></button>)}</div>
           </div>
