@@ -63,7 +63,7 @@ const STORE_NAME = /жоан|joan/i;
 export const TEMPLATE_SEO_DESCRIPTION = /на топ цена в joan.bg/i;
 const GENERIC_FEATURE_LABEL = /^(характеристика|характеристики|особеност|особености|параметър|параметри|други|друго|информация|описание|предимство|предимства|свойство|детайл)$/i;
 const BUYER_ADVICE = /проверете|при избор|препоръчваме|препоръчително е|уверете се|не забравяйте|изберете|поръчайте/gi;
-const COMMERCIAL = /(?<![а-яА-Я])цена(та)?(?![а-яА-Я])|наличност|доставк[аи]|гаранци[яи]|промоци[яи]|отстъпк[аи]/gi;
+const COMMERCIAL = /(?<![а-яА-Я])цена(та)?(?![а-яА-Я])|наличност|налични?\s+(?:в\s+)?(?:размер|цвят|цвет|вариант)[а-я]*|налично\s+в\s|доставк[аи]|гаранци[яи]|промоци[яи]|отстъпк[аи]/gi;
 
 export function parseFeatures(featuresJson: string): string[] {
   try {
@@ -89,6 +89,7 @@ export function fieldProblems(p: ProductRow): Partial<Record<ContentField, strin
   else if (norm(d) === name) out.description = "повтаря името";
   else if (d.length < 60) out.description = "под 60 знака";
   else if (PLACEHOLDER.test(d)) out.description = "фраза без информация";
+  else if (specDumpReason(d, parseFeatures(p.featuresJson)) || isSpecList(p.description)) out.description = "описанието е само списък с технически данни";
   if (!page.specs.length) out.features = "няма технически данни на страницата (само модел/код)";
   const t = (p.legacyMetaTitleBg ?? "").trim();
   if (!t) out.seo_title = "липсва";
@@ -98,6 +99,7 @@ export function fieldProblems(p: ProductRow): Partial<Record<ContentField, strin
   const sd = (p.legacyMetaDescriptionBg ?? "").trim();
   if (!sd) out.seo_description = "липсва";
   else if (TEMPLATE_SEO_DESCRIPTION.test(sd)) out.seo_description = "шаблонно SEO описание („… на топ цена в Joan.bg“)";
+  else if (/\s-\s\d+\s-\s.+\s-\s/.test(sd)) out.seo_description = "автоматичен шаблон „име - номер - категория - …“";
   else if (sd.length > 200) out.seo_description = `${sd.length} знака (>200)`;
   else if (norm(sd) === name || norm(sd) === norm(t)) out.seo_description = "повтаря името/заглавието";
   else if (sd.length < 50) out.seo_description = "под 50 знака";
@@ -135,7 +137,7 @@ export function classifyProduct(p: ProductRow, ctx: {
 // ---------- validation of generated content ----------
 
 export type Generated = { productId: number; description: string; features: string[]; seo_title: string; seo_description: string; keywords: string; source_urls: unknown[]; confidence: string };
-export type SourceProduct = { productId: number; name: string; brand: string | null; sku: string | null; category: string; description: string; features: string[] };
+export type SourceProduct = { productId: number; name: string; brand: string | null; sku: string | null; category: string; description: string; features: string[]; research?: { facts: Array<{ label: string; value: string; url: string }> } };
 
 const CLICHES = ["перфектен избор", "перфектното решение", "идеален избор", "идеалното решение", "уникално качество", "революцион", "незаменим", "безупреч", "превъзход", "най-добрият", "несравним", "впечатляващ", "изключително качество", "високо качество", "мечтан", "отличен избор", "задължителен", "не пропускайте", "открийте", "потопете се"];
 
@@ -161,16 +163,44 @@ export function sourceConflicts(src: Pick<SourceProduct, "name" | "description">
   return a.length && b.length && !a.some(x => b.includes(x)) ? `противоречиви размери в каталога: име „${a.join(", ")}“ срещу описание „${b.join(", ")}“` : null;
 }
 /** Bulgarian preposition forms the model keeps getting wrong: „с“ before с/з → „със“, „в“ before в/ф → „във“. */
-const BAD_PREPOSITION = /(^|[\s(„"«])(с\s+[сз][а-я]|в\s+[вф][а-я])/i;
+/** Filler/meta phrases the writer produced only to reach a length (seen in b0041–b0047): they describe the catalogue entry, not the product. */
+export const META_FILLER = /модел\s+premium|според\s+(?:описанието|наименованието|името|данните|каталога)|посочен[оаи]?\s+(?:е|са)?\s*в\s+(?:наименованието|описанието)|при\s+която\s+е\s+посочена|с\s+посочен[аои]?\s+(?:размер|стойност|обозначение)|в\s+обозначението|представен[оа]?\s+само\s+с|при\s+която\s+е\s+посочен|с\s+посочена\s+стойност|определен[аои]?\s+като|записан[аои]?\s+като|води\s+се\s+като|в\s+ролята\s+на|наименованието\s+му|със\s+следните\s+данни|в\s+името\s+на\s+артикула|посочен[оа]?\s+в\s+името|само\s+вида\s+и\s+числата|без\s+посочени\s+(?:размери|материал)/i;
+/** Words of the text that carry information beyond the product name: numbers, or words that occur in the catalogue description/features. */
+export function informativeExtras(text: string, name: string, source: string) {
+  const words = (s: string) => (s.toLocaleLowerCase("bg-BG").match(/[a-zа-я0-9]{4,}|\d+(?:[.,]\d+)?/g) ?? []);
+  const nameWords = new Set(words(name)), src = new Set(words(source));
+  return Array.from(new Set(words(text).filter(w => !nameWords.has(w) && (/^\d/.test(w) || src.has(w)))));
+}
+/** A description that is just the technical data again ("Етикет: стойност" lines, or words that all come from the features) is not a description. */
+/** Raw (HTML) catalogue description that is only a parameter table written line by line ("Мощност(W) 3.5W", "Цокъл E14", …), with no prose line. */
+export function isSpecList(html: string | null | undefined): boolean {
+  const lines = String(html ?? "").replace(/<(br|\/p|\/div|\/li|\/tr|\/h\d)[^>]*>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ")
+    .split(/\n+/).map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+  if (lines.length < 5) return false;
+  const prose = lines.filter(l => l.length >= 70 && /[а-я]{3,}\s+[а-я]{3,}\s+[а-я]{3,}/i.test(l)).length;
+  return prose === 0 && lines.reduce((a, l) => a + l.length, 0) / lines.length < 48;
+}
+export function specDumpReason(description: string, features: string[]): string | null {
+  const labels = (description.match(/[^\s:.;]{2,40}:\s*\S/g) ?? []).length;
+  // dense = few characters per "label:" (a real description with prose and two spec lines is longer per label)
+  if (labels >= 3 && description.replace(/\s+/g, " ").trim().length / labels < 55) return "description е списък от параметри („Етикет: стойност“), а не описание на продукта";
+  const words = (s: string) => (s.toLocaleLowerCase("bg-BG").match(/[a-zа-я0-9]{2,}/g) ?? []);
+  const feat = new Set(words(features.join(" "))), dw = words(description);
+  const sentences = (description.match(/[.!?](\s|$)/g) ?? []).length;
+  if (dw.length >= 10 && sentences <= 1 && dw.filter(w => feat.has(w)).length / dw.length >= 0.9) return "description само повтаря характеристиките, без собствено описание на продукта";
+  return null;
+}
+const BAD_PREPOSITION =/(^|[\s(„"«])(с\s+[сз][а-я]|в\s+[вф][а-я])/;
 export function validateGenerated(gen: Generated, src: SourceProduct): { errors: string[]; warnings: string[] } {
   const errors = validateAiPayload(gen as unknown as Record<string, unknown>);
   const warnings: string[] = [];
-  if (!Array.isArray(gen.source_urls) || gen.source_urls.length) errors.push("source_urls трябва да е []");
+  const allowedUrls = new Set((src.research?.facts ?? []).map(f => f.url));
+  if (!Array.isArray(gen.source_urls) || gen.source_urls.some(u => !allowedUrls.has(String(u)))) errors.push("source_urls трябва да са само от потвърдените източници на проучването (иначе [])");
   const allowedKeys = new Set(["productId", "description", "features", "seo_title", "seo_description", "keywords", "source_urls", "confidence"]);
   const extra = Object.keys(gen).filter(k => !allowedKeys.has(k));
   if (extra.length) errors.push(`непознати полета: ${extra.join(", ")}`);
   // internal model/code lines are not facts: their numbers must not "ground" invented sizes
-  const source = [src.name, src.brand, src.category, src.description, ...src.features.filter(f => !IDENTITY_LABELS.test(f))].filter(Boolean).join(" \n ");
+  const source = [src.name, src.brand, src.category, src.description, ...src.features.filter(f => !IDENTITY_LABELS.test(f)), ...(src.research?.facts ?? []).map(f => `${f.label}: ${f.value}`)].filter(Boolean).join(" \n ");
   const output = [gen.description, gen.seo_title, gen.seo_description, gen.keywords, ...(gen.features ?? [])].join(" \n ");
   const prep = output.match(BAD_PREPOSITION);
   if (prep) errors.push(`правопис: „${prep[2]}“ — пред с/з се пише „със“, пред в/ф — „във“`);
@@ -203,7 +233,13 @@ export function validateGenerated(gen: Generated, src: SourceProduct): { errors:
   if (advice.length) errors.push(`съвет към купувача вместо факт: ${advice.join(", ")}`);
   const commercial = output.match(COMMERCIAL);
   if (commercial) errors.push(`търговска информация (цена/наличност/доставка): ${Array.from(new Set(commercial.map(c => c.toLowerCase()))).join(", ")}`);
-  if (strip(gen.description).length < 40) errors.push("description е под 40 знака");
+  // a length floor alone rewards padding: the description must be short-but-real (>=25 chars) AND say something beyond the product name
+  if (strip(gen.description).length < 25) errors.push("description е под 25 знака");
+  else if (!informativeExtras(gen.description, src.name, source).length) errors.push("description не носи информация извън името на продукта");
+  const specDump = specDumpReason(gen.description, gen.features ?? []);
+  if (specDump) errors.push(specDump);
+  const filler = prose.match(META_FILLER);
+  if (filler) errors.push(`пълнеж/мета фраза: ${filler[0].toLowerCase()}`);
   const loose = ["серия", "серията"].filter(w => lower.includes(w) && !sourceLower.includes(w));
   if (loose.length) errors.push(`„${loose[0]}“ я няма в каталога`);
   if (/[a-zа-я]/i.test(gen.description) && !/[а-я]/i.test(gen.description)) errors.push("description не е на български");

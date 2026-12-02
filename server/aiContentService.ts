@@ -1,6 +1,8 @@
 import { and, asc, count, desc, eq, exists, gt, inArray, isNull, like, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { aiContentSettings, aiGenerationBatches, aiGenerationDailyUsage, aiGenerationJobs, catalogueProductAiBackups, catalogueProductAiContent, catalogueCategories, catalogueProductCategoryLinks, catalogueProducts } from "../drizzle/schema";
+import { isDeepStrictEqual } from "node:util";
+import { aiContentSettings, aiGenerationBatches, aiGenerationDailyUsage, aiGenerationJobs, catalogueProductAiBackups, catalogueProductAiContent, catalogueCategories, catalogueProductCategoryLinks, catalogueProducts, promotionCampaignProducts, promotionCampaigns } from "../drizzle/schema";
+import { isLegacyOption, protectedFeatureRows, restoreEditorialFeatures } from "../shared/catalogueProtectedFeatures";
 import { getDb } from "./db";
 import { invokeLLM } from "./_core/llm";
 import { legacyCategoryRootsByPublicSlug } from "./productCategoryAssignments";
@@ -282,6 +284,8 @@ function aiFeaturesToJson(value: string | null, sku: string | null | undefined) 
   return JSON.stringify(canonicalizeAiFeatures(value, sku));
 }
 
+const AI_EDITABLE_PRODUCT_COLUMNS = new Set(["description", "featuresJson", "legacyMetaTitleBg", "legacyMetaDescriptionBg", "legacySeoKeywordBg", "updatedAt"]);
+
 export async function publishApprovedAiContent(productIds?: number[]) {
   const db = await database();
   const ids = productIds?.length ? Array.from(new Set(productIds)).slice(0, 10_000) : null;
@@ -291,13 +295,14 @@ export async function publishApprovedAiContent(productIds?: number[]) {
     const rows = await tx.select({ product: catalogueProducts, ai: catalogueProductAiContent })
       .from(catalogueProducts)
       .innerJoin(catalogueProductAiContent, eq(catalogueProductAiContent.productId, catalogueProducts.id))
-      .where(ids ? and(inArray(catalogueProducts.id, ids), eq(catalogueProductAiContent.aiStatus, "reviewed")) : eq(catalogueProductAiContent.aiStatus, "reviewed"));
+      .where(ids ? and(inArray(catalogueProducts.id, ids), eq(catalogueProductAiContent.aiStatus, "reviewed")) : eq(catalogueProductAiContent.aiStatus, "reviewed"))
+      .orderBy(asc(catalogueProducts.id)).for("update");
     if (ids) {
       const found = new Set(rows.map(row => row.product.id));
       for (const id of ids) if (!found.has(id)) skipped.push(id);
     }
     for (const row of rows) {
-      const canonicalFeatures = canonicalizeAiFeatures(row.ai.aiFeatures, row.product.sku);
+      const canonicalFeatures = canonicalizeAiFeatures(row.ai.aiFeatures, row.product.sku).filter(feature => !isLegacyOption(feature));
       const publishValidationErrors = validateAiPayload({
         description: row.ai.aiDescription ?? "",
         features: canonicalFeatures,
@@ -313,14 +318,30 @@ export async function publishApprovedAiContent(productIds?: number[]) {
         skipped.push(row.product.id);
         continue;
       }
-      const [existingBackup] = await tx.select().from(catalogueProductAiBackups).where(eq(catalogueProductAiBackups.productId, row.product.id)).limit(1);
+      const protectedFeatures = protectedFeatureRows(row.product.featuresJson);
+      const commercialLinks = async () => {
+        const categories = await tx.select().from(catalogueProductCategoryLinks).where(eq(catalogueProductCategoryLinks.productId, row.product.id)).orderBy(asc(catalogueProductCategoryLinks.id)).for("update");
+        const promotions = await tx.select().from(promotionCampaignProducts).where(eq(promotionCampaignProducts.productId, row.product.id)).orderBy(asc(promotionCampaignProducts.id)).for("update");
+        const campaigns = await tx.select().from(promotionCampaigns).innerJoin(promotionCampaignProducts, eq(promotionCampaignProducts.campaignId, promotionCampaigns.id))
+          .where(eq(promotionCampaignProducts.productId, row.product.id)).orderBy(asc(promotionCampaigns.id)).for("update");
+        return { categories, promotions, campaigns };
+      };
+      const linksBefore = await commercialLinks();
+      const [existingBackup] = await tx.select().from(catalogueProductAiBackups).where(eq(catalogueProductAiBackups.productId, row.product.id)).limit(1).for("update");
       if (!existingBackup || existingBackup.restoredAt) {
         const backupValues = { productId: row.product.id, description: row.product.description, featuresJson: row.product.featuresJson, seoTitle: row.product.legacyMetaTitleBg, seoDescription: row.product.legacyMetaDescriptionBg, keywords: row.product.legacySeoKeywordBg, restoredAt: null };
         if (existingBackup) await tx.update(catalogueProductAiBackups).set(backupValues).where(eq(catalogueProductAiBackups.productId, row.product.id));
         else await tx.insert(catalogueProductAiBackups).values(backupValues);
       }
-      await tx.update(catalogueProducts).set({ description: row.ai.aiDescription ?? row.product.description, featuresJson: JSON.stringify(canonicalFeatures), legacyMetaTitleBg: row.ai.aiSeoTitle, legacyMetaDescriptionBg: row.ai.aiSeoDescription, legacySeoKeywordBg: row.ai.aiKeywords }).where(eq(catalogueProducts.id, row.product.id));
+      await tx.update(catalogueProducts).set({ description: row.ai.aiDescription ?? row.product.description, featuresJson: JSON.stringify([...protectedFeatures, ...canonicalFeatures]), legacyMetaTitleBg: row.ai.aiSeoTitle, legacyMetaDescriptionBg: row.ai.aiSeoDescription, legacySeoKeywordBg: row.ai.aiKeywords }).where(eq(catalogueProducts.id, row.product.id));
       await tx.update(catalogueProductAiContent).set({ aiStatus: "published", aiError: null }).where(eq(catalogueProductAiContent.productId, row.product.id));
+      const [after] = await tx.select().from(catalogueProducts).where(eq(catalogueProducts.id, row.product.id)).limit(1);
+      if (!after || Object.entries(row.product).some(([key, value]) =>
+          !AI_EDITABLE_PRODUCT_COLUMNS.has(key) && !isDeepStrictEqual(value, after[key as keyof typeof after])) ||
+          !isDeepStrictEqual(protectedFeatures, protectedFeatureRows(after.featuresJson)) ||
+          !isDeepStrictEqual(linksBefore, await commercialLinks())) {
+        throw new Error(`Променени защитени данни на продукт ${row.product.id}.`);
+      }
       published += 1;
     }
   });
@@ -337,11 +358,12 @@ export async function restoreAiBackups(productIds: number[]) {
     const rows = await tx.select({ product: catalogueProducts, backup: catalogueProductAiBackups })
       .from(catalogueProducts)
       .innerJoin(catalogueProductAiBackups, eq(catalogueProductAiBackups.productId, catalogueProducts.id))
-      .where(and(inArray(catalogueProducts.id, ids), isNull(catalogueProductAiBackups.restoredAt)));
+      .where(and(inArray(catalogueProducts.id, ids), isNull(catalogueProductAiBackups.restoredAt)))
+      .orderBy(asc(catalogueProducts.id)).for("update");
     const found = new Set(rows.map(row => row.product.id));
     for (const id of ids) if (!found.has(id)) skipped.push(id);
     for (const row of rows) {
-      await tx.update(catalogueProducts).set({ description: row.backup.description, featuresJson: row.backup.featuresJson, legacyMetaTitleBg: row.backup.seoTitle, legacyMetaDescriptionBg: row.backup.seoDescription, legacySeoKeywordBg: row.backup.keywords }).where(eq(catalogueProducts.id, row.product.id));
+      await tx.update(catalogueProducts).set({ description: row.backup.description, featuresJson: restoreEditorialFeatures(row.product.featuresJson, row.backup.featuresJson), legacyMetaTitleBg: row.backup.seoTitle, legacyMetaDescriptionBg: row.backup.seoDescription, legacySeoKeywordBg: row.backup.keywords }).where(eq(catalogueProducts.id, row.product.id));
       await tx.update(catalogueProductAiBackups).set({ restoredAt: new Date() }).where(eq(catalogueProductAiBackups.productId, row.product.id));
       await tx.update(catalogueProductAiContent).set({ aiStatus: "reviewed" }).where(eq(catalogueProductAiContent.productId, row.product.id));
       restored += 1;

@@ -1,0 +1,26 @@
+{
+    "hooks":  {
+                  "SubagentStart":  [
+                                        {
+                                            "matcher":  "joan-.*",
+                                            "hooks":  [
+                                                          {
+                                                              "type":  "command",
+                                                              "command":  "node \"./scripts/catalog-content/hook.mjs\" start"
+                                                          }
+                                                      ]
+                                        }
+                                    ],
+                  "SubagentStop":  [
+                                       {
+                                           "matcher":  "joan-.*",
+                                           "hooks":  [
+                                                         {
+                                                             "type":  "command",
+                                                             "command":  "node \"./scripts/catalog-content/hook.mjs\" stop --codex"
+                                                         }
+                                                     ]
+                                       }
+                                   ]
+              }
+}

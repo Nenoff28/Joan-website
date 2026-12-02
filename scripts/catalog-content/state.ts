@@ -1,5 +1,5 @@
 // Pure state/checkpoint helpers for the catalogue pipeline (no I/O), so they can be unit-tested.
-export type Status = "batched" | "generated" | "validation_failed" | "approved" | "rejected" | "imported" | "staged_low" | "skipped" | "failed";
+export type Status = "batched" | "generated" | "validation_failed" | "approved" | "rejected" | "imported" | "staged_low" | "skipped" | "failed" | "input_conflict";
 export type ProductState = { status: Status; batch: string; attempts: number; note?: string; at: string };
 export type State = { products: Record<string, ProductState> };
 export type ImportLog = { results: Record<string, { result: string; detail?: string; fields?: string[]; at: string }> };
@@ -96,6 +96,7 @@ export function applyReviews(state: State, batches: BatchFiles[]): number {
   for (const b of batches) for (const dec of b.review?.decisions ?? []) {
     const s = state.products[dec.productId];
     if (s?.batch !== b.id || !["generated", "rejected", "validation_failed"].includes(s.status)) continue;
+    if (dec.decision !== "approve" && dec.cause === "input") { setStatus(state, dec.productId, { status: "input_conflict", note: (dec.reasons ?? []).join("; ") }); changed++; continue; } // contradictory source data: manual review, never regenerated
     if (dec.decision === "approve") { if (s.status === "generated") { setStatus(state, dec.productId, { status: "approved" }); changed++; } continue; }
     const reasons = (dec.reasons ?? []).filter(r => !s.note?.includes(r)).map(r => dec.cause ? `[${dec.cause}] ${r}` : r);
     if (reasons.length || s.status === "generated") { setStatus(state, dec.productId, { status: s.status === "validation_failed" ? "validation_failed" : "rejected", note: [s.note, ...reasons].filter(Boolean).join("; ") }); changed++; }

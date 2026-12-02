@@ -4,7 +4,7 @@
  *   batch   [--size 20] [--count N] [--sample N] [--ids 1,2] [--writers 3] [--test]   create writer batches (b0001… real, t0001… with --test)
  *   check   [--repair]                                  state.json ↔ batch files consistency (repair only syncs state)
  *   validate <batchId>                                  programmatic checks of output.json → validation.json
- *   import  <batchId> [--target dryrun|local] [--apply] [--backup <file.sql>]  single writer; default = rollback dry-run
+ *   import  <batchId> [--target local|dryrun] [--apply] [--replay] [--backup <file.sql>]  single writer; default = rollback dry-run
  *   qa      [batchId...] [--target dryrun|local] [--http http://localhost:3000]  read-only post-import checks
  *   status                                              progress summary
  *   export  [--target local|dryrun] [--out dir]          guarded SQL patch for the live DB (not executed)
@@ -13,6 +13,9 @@
 import "dotenv/config";
 import { emit } from "./events";
 import { adoptOrphans, applyReviews, canGenerate, checkConsistency, isBatchId, nextBatchId, runCheckpointed, selectEligible, setStatus, type BatchFiles, type ProductState, type State } from "./state";
+import { acceptFacts, classifySource, poolFilter, type DataClass } from "./classify";
+import { makeStore, protectedFeatureRows } from "./manual";
+import { parseResult, usableFacts } from "./visual";
 import fs from "node:fs";
 import path from "node:path";
 import mysql from "mysql2/promise";
@@ -22,8 +25,19 @@ const ROOT = path.resolve(import.meta.dirname, "../..");
 const WORK = path.join(ROOT, ".catalog-work");
 const BATCHES = path.join(WORK, "batches");
 const STATE_FILE = path.join(WORK, "state.json");
-const MAX_ATTEMPTS = 3;
+const MAX_ATTEMPTS = 2; // one generation + one targeted retry; then the product goes to the review list
 const PROTECTED = ["name", "sku", "slug", "legacyPublicSlug", "brand", "categoryId", "priceEur", "oldPriceEur", "discountLabel", "availability", "stockQuantity", "imageUrl", "galleryJson", "imageAlt", "colorName", "colorRgb", "isActive", "isArchived", "legacyMetaRobots", "legacyCanonicalUrl", "legacyProductId"] as const;
+const IMPORT_EDITABLE = new Set(["description", "featuresJson", "legacyMetaTitleBg", "legacyMetaDescriptionBg", "legacySeoKeywordBg", "updatedAt"]);
+const protectedFeaturesEqual = (left: string, right: string) =>
+  JSON.stringify(protectedFeatureRows(left)) === JSON.stringify(protectedFeatureRows(right));
+
+async function importLinks(conn: mysql.Connection, id: number) {
+  const categories = await rows(conn, "SELECT * FROM catalogue_product_category_links WHERE productId=? ORDER BY id FOR UPDATE", [id]);
+  const promotions = await rows(conn, "SELECT * FROM promotion_campaign_products WHERE productId=? ORDER BY id FOR UPDATE", [id]);
+  const campaigns = await rows(conn, "SELECT c.* FROM promotion_campaigns c JOIN promotion_campaign_products p ON p.campaignId=c.id WHERE p.productId=? ORDER BY c.id FOR UPDATE", [id]);
+  return JSON.stringify({ categories, promotions, campaigns });
+}
+
 const DB_NAMES = { local: "joan_local", dryrun: "joan_dryrun" } as const;
 type Target = keyof typeof DB_NAMES;
 
@@ -136,6 +150,8 @@ function batch() {
   const ids = opt("ids")?.split(",").map(Number);
   let pool = selectEligible(readQueue(), state, MAX_ATTEMPTS, sourceConflicts); // contradicting catalogue data is not worth a writer's tokens; pure filter, state is not touched
   if (ids) { const byId = new Map(pool.map(q => [q.productId, q])); pool = ids.map(id => byId.get(id)).filter((q): q is QueueItem => Boolean(q)); } // keep the given order
+  const rdir = opt("research"); // visual research results: attach confirmed facts (only from exact matches) to the items
+  if (rdir) for (const q of pool) { const rf = path.join(rdir, `${q.productId}.json`); if (fs.existsSync(rf)) { const facts = usableFacts(parseResult(fs.readFileSync(rf, "utf8"))); if (facts.length) q.source.research = { facts: facts.map(({ label, value, url }) => ({ label, value, url })) }; } }
   if (sample) { // spread across root categories for representative tests
     const byRoot = new Map<number, QueueItem[]>();
     for (const q of pool) byRoot.set(q.rootCategoryId, [...(byRoot.get(q.rootCategoryId) ?? []), q]);
@@ -144,6 +160,8 @@ function batch() {
     for (let i = 0; picked.length < Number(sample) && lists.some(l => l.length); i++) { const l = lists[i % lists.length]; const x = l.shift(); if (x) picked.push(x); }
     pool = picked;
   }
+  const classes = (opt("classes") ?? "sufficient").split(",") as DataClass[]; // insufficient/conflict never reach the writer
+  if (!ids) pool = poolFilter(pool, classes, makeStore(WORK).load());
   const kind = flag("test") ? "t" : "b";
   const taken = new Set<string>();
   const created: string[] = [];
@@ -167,7 +185,7 @@ function batch() {
 const IDENTITY_LINE = /^(модел|model|вътрешен код|internal code|категория|category)s*:/i;
 function compactSource(q: QueueItem & { previousRejection?: string }) {
   const s = q.source;
-  return { productId: q.productId, name: s.name, ...(s.brand ? { brand: s.brand } : {}), category: s.category, description: s.description.slice(0, 2000), features: s.features.filter(f => !IDENTITY_LINE.test(f)), ...(q.previousRejection ? { previousRejection: q.previousRejection.slice(0, 700) } : {}) };
+  return { productId: q.productId, name: s.name, ...(s.brand ? { brand: s.brand } : {}), ...(s.research ? { research: s.research } : {}), category: s.category, description: s.description.slice(0, 2000), features: s.features.filter(f => !IDENTITY_LINE.test(f)), ...(q.previousRejection ? { previousRejection: q.previousRejection.slice(0, 700) } : {}) };
 }
 
 function loadAllBatches(): BatchFiles[] {
@@ -228,22 +246,27 @@ function validate(id: string) {
 const IDENTITY = /^(модел|model|вътрешен код|internal code)\s*:/i;
 
 async function importBatch(id: string) {
-  const t = target("dryrun");
+  const t = target("local"); // direct-to-joan_local; --target dryrun stays available for rehearsals
   const apply = flag("apply");
+  const replay = flag("replay"); // re-applies what the dry-run import finished (high-confidence only) to joan_local; own log, state.json untouched
+  if (replay && t !== "local") throw new Error("--replay е само за --target local");
   if (t === "local" && apply) {
     const backup = opt("backup");
     if (!backup || !fs.existsSync(backup) || fs.statSync(backup).size < 1_000_000 || Date.now() - fs.statSync(backup).mtimeMs > 24 * 3600_000) throw new Error("Запис в joan_local изисква --backup <файл.sql> (mysqldump, >1 MB, от последните 24 ч).");
   }
-  const { dir, input } = loadBatch(id);
+  const { dir, input: fullInput } = loadBatch(id);
+  const dryLog = replay ? readJson<{ results: Record<string, { result: string }> }>(path.join(dir, "import.json"), { results: {} }) : null;
+  const input = dryLog ? { ...fullInput, items: fullInput.items.filter(q => dryLog.results[q.productId]?.result === "imported") } : fullInput;
   const validation = readJson<{ results: Array<{ productId: number; ok: boolean }> }>(path.join(dir, "validation.json"));
   const review = readJson<{ decisions: Array<{ productId: number; decision: "approve" | "reject"; reasons?: string[] }> }>(path.join(dir, "review.json"));
   const output = readJson<{ model?: string; items: Generated[] }>(path.join(dir, "output.json"));
   if (!validation || !review || !output) throw new Error("Липсва validation.json, review.json или output.json — първо validate и преглед от joan-quality-reviewer.");
+  const excluded = new Set((opt("exclude") ?? "").split(",").filter(Boolean).map(Number)); // --exclude 1,2: products the reviewer found contradictory in the catalogue
   const okIds = new Set(validation.results.filter(r => r.ok).map(r => r.productId));
   const approved = new Set(review.decisions.filter(d => d.decision === "approve").map(d => Number(d.productId)));
   const genById = new Map(output.items.map(g => [Number(g.productId), g]));
-  const state = loadState();
-  const logFile = path.join(dir, "import.json");
+  const state = replay ? { products: {} } as State : loadState();
+  const logFile = path.join(dir, replay ? "import.local.json" : "import.json");
   const log = readJson<{ results: Record<string, { result: string; detail?: string; fields?: string[]; at: string }> }>(logFile, { results: {} });
   const conn = await connect(t, "write");
   const [[lock]] = await conn.query("SELECT GET_LOCK('joan-safe-import', 0) AS got") as any;
@@ -260,13 +283,16 @@ async function importBatch(id: string) {
       const pid = q.productId;
       if (process.env.CATALOG_DEMO_DELAY_MS) await new Promise(r => setTimeout(r, Number(process.env.CATALOG_DEMO_DELAY_MS))); // demo/observation pacing only
       const gen = genById.get(pid);
+      if (excluded.has(pid)) { record(pid, "skipped", "противоречиви данни в каталога — за ръчен преглед"); if (apply) setStatus(state, pid, { status: "input_conflict", note: "противоречие име/описание (установено от рецензента)" }); return; }
+      const cls = classifySource(q.source).cls; // mass import is only for products with enough catalogue facts (name-echo descriptions do not count)
+      if (cls !== "sufficient" && !flag("any-class")) { record(pid, "skipped", `клас „${cls}“ — недостатъчно данни, за ръчен преглед`); if (apply) setStatus(state, pid, { status: "rejected", note: `недостатъчно данни (${cls})` }); return; }
       if (!gen || !okIds.has(pid) || !approved.has(pid)) { record(pid, "skipped", !gen ? "няма резултат" : !okIds.has(pid) ? "не мина validate" : "отхвърлен от reviewer"); if (apply) setStatus(state, pid, { status: !okIds.has(pid) ? "validation_failed" : "rejected" }); return; }
       // never trust validation.json alone: the programmatic gate is re-run right before writing
       const recheck = validateGenerated(gen, q.source).errors;
       if (recheck.length) { record(pid, "skipped", `не мина повторна проверка: ${recheck.join("; ")}`); if (apply) setStatus(state, pid, { status: "validation_failed", note: recheck.join("; ") }); return; }
       await conn.beginTransaction();
       try {
-        const [p] = await rows<ProductRow & Record<string, unknown>>(conn, `SELECT ${PRODUCT_COLUMNS} FROM catalogue_products WHERE id=? FOR UPDATE`, [pid]);
+        const [p] = await rows<ProductRow & Record<string, unknown>>(conn, "SELECT * FROM catalogue_products WHERE id=? FOR UPDATE", [pid]);
         if (!p) throw new Skip("продуктът не съществува");
         const [aiRow] = await rows<{ aiStatus: string }>(conn, "SELECT aiStatus FROM catalogue_product_ai_content WHERE productId=? FOR UPDATE", [pid]);
         ctx.aiMap.set(pid, aiRow?.aiStatus ?? null as any);
@@ -281,15 +307,27 @@ async function importBatch(id: string) {
         for (const f of needs) if (f !== "features") { final[f] = gen[f].trim(); written.push(f); }
         // features are judged on the page as it will look after the new description (bullet lines in an old description count as specs)
         if (fieldProblems({ ...p, description: final.description, featuresJson: final.features }).features && gen.features.length) {
-          final.features = JSON.stringify([...parseFeatures(p.featuresJson).filter(x => IDENTITY.test(x)), ...gen.features]); // keep legacy model/code lines
+          const previousProtected = protectedFeatureRows(p.featuresJson);
+          const protectedEntries = new Set(previousProtected.filter((entry): entry is string => typeof entry === "string").map(entry => entry.trim()));
+          final.features = JSON.stringify([...previousProtected, ...parseFeatures(p.featuresJson).filter(x => IDENTITY.test(x) && !protectedEntries.has(x)), ...gen.features]);
+          if (!protectedFeaturesEqual(p.featuresJson, final.features)) throw new Error("Protected feature rows changed");
           written.push("features");
         }
         if (!written.length) throw new Skip("няма поле за запис");
         const confidence = gen.confidence === "висока" ? "high" : "low";
-        const aiValues = { aiProvider: "claude-code", aiModel: (output.model ?? "claude-sonnet").slice(0, 160), aiDescription: final.description, aiFeatures: parseFeatures(final.features).join("\n"), aiSeoTitle: final.seo_title, aiSeoDescription: final.seo_description, aiKeywords: final.keywords, aiSourceUrls: "[]", aiConfidence: confidence, aiError: null, aiGeneratedAt: new Date(), aiSearchCount: 0 };
+        const aiValues = { aiProvider: "claude-code", aiModel: (output.model ?? "claude-sonnet").slice(0, 160), aiDescription: final.description, aiFeatures: parseFeatures(final.features).join("\n"), aiSeoTitle: final.seo_title, aiSeoDescription: final.seo_description, aiKeywords: final.keywords, aiSourceUrls: JSON.stringify(gen.source_urls ?? []), aiConfidence: confidence, aiError: null, aiGeneratedAt: new Date(), aiSearchCount: 0 };
+        const linksBefore = await importLinks(conn, pid);
+        const assertProtected = async () => {
+          const [after] = await rows<ProductRow & Record<string, unknown>>(conn, "SELECT * FROM catalogue_products WHERE id=?", [pid]);
+          if (!after || Object.keys(p).some(k => !IMPORT_EDITABLE.has(k) && !Object.is(after[k], p[k])) ||
+              !protectedFeaturesEqual(p.featuresJson, after.featuresJson) || (await importLinks(conn, pid)) !== linksBefore) {
+            throw new Error("Protected catalogue data changed");
+          }
+        };
         if (confidence === "low") {
           // Low confidence never goes live automatically: staged as a draft for the existing admin AI review screen.
           await conn.query("INSERT INTO catalogue_product_ai_content SET productId=?, aiStatus='generated', ? ON DUPLICATE KEY UPDATE aiStatus='generated', ?", [pid, aiValues, aiValues]);
+          await assertProtected();
           await (apply ? conn.commit() : conn.rollback());
           record(pid, "staged_low", "ниска увереност → чернова в админа", written);
           if (apply) setStatus(state, pid, { status: "staged_low" });
@@ -304,9 +342,7 @@ async function importBatch(id: string) {
         const [res] = await conn.query("UPDATE catalogue_products SET ? WHERE id=?", [set, pid]) as any;
         if (res.affectedRows !== 1) throw new Error(`UPDATE засегна ${res.affectedRows} реда`);
         await conn.query("INSERT INTO catalogue_product_ai_content SET productId=?, aiStatus='published', ? ON DUPLICATE KEY UPDATE aiStatus='published', ?", [pid, aiValues, aiValues]);
-        const [after] = await rows<Record<string, unknown>>(conn, `SELECT ${PRODUCT_COLUMNS} FROM catalogue_products WHERE id=?`, [pid]);
-        const changedProtected = PROTECTED.filter(k => String(after[k] ?? "") !== String(p[k] ?? ""));
-        if (changedProtected.length) throw new Error(`защитени полета се промениха: ${changedProtected.join(", ")}`);
+        await assertProtected();
         await (apply ? conn.commit() : conn.rollback());
         record(pid, apply ? "imported" : "would-import", undefined, written);
         if (apply) setStatus(state, pid, { status: "imported" });
@@ -315,7 +351,7 @@ async function importBatch(id: string) {
         if (e instanceof Skip) { record(pid, "skipped", e.message); if (apply) setStatus(state, pid, { status: "skipped", note: e.message }); }
         else { record(pid, "failed", (e as Error).message); if (apply) setStatus(state, pid, { status: "failed", note: (e as Error).message }); }
       }
-    }, () => { if (apply) { writeJson(logFile, log); writeJson(STATE_FILE, state); } }, pid => record(pid, "already-done (checkpoint)"), {
+    }, () => { if (apply) { writeJson(logFile, log); if (!replay) writeJson(STATE_FILE, state); } }, pid => record(pid, "already-done (checkpoint)"), {
       start: (pid, index, total) => { const s = input.items.find(x => x.productId === pid)?.source; emit(WORK, "product_start", { batch: id, productId: pid, name: s?.name, sku: s?.sku, index, total }); },
       end: (pid, index, total) => emit(WORK, "product_end", { batch: id, productId: pid, result: apply ? (log.results[pid]?.result ?? state.products[pid]?.status) : "репетиция", done: index, total }),
     }); // saved after every product, whatever the outcome
@@ -328,7 +364,7 @@ async function importBatch(id: string) {
 class Skip extends Error {}
 
 async function qa(ids: string[]) {
-  const t = target("dryrun");
+  const t = target("local");
   const http = opt("http");
   const batchIds = ids.length ? ids : fs.readdirSync(BATCHES).filter(d => fs.existsSync(path.join(BATCHES, d, "import.json")));
   const conn = await connect(t, "read");
@@ -403,6 +439,9 @@ async function exportPatch() {
       FROM catalogue_products p JOIN catalogue_product_ai_content a ON a.productId = p.id AND a.aiProvider = 'claude-code' AND a.aiStatus = 'published'
       JOIN catalogue_product_ai_backups b ON b.productId = p.id ORDER BY p.id`);
     const cols = [["description", "description", "oldDescription"], ["features", "featuresJson", "oldFeaturesJson"], ["title", "legacyMetaTitleBg", "oldTitle"], ["seo", "legacyMetaDescriptionBg", "oldSeo"], ["keywords", "legacySeoKeywordBg", "oldKeywords"]] as const;
+    for (const row of rowsToShip) {
+      if (!protectedFeaturesEqual(row.oldFeaturesJson, row.featuresJson)) throw new Error("Protected feature rows changed for product " + row.id);
+    }
     const patch = rowsToShip.map(r => ({
       id: r.id, slug: r.slug, name: r.name, categoryId: r.categoryId, aiConfidence: r.aiConfidence, aiModel: r.aiModel, aiFeatures: r.aiFeatures,
       expected: Object.fromEntries(cols.map(([k, , old]) => [k, r[old] ?? null])),
@@ -472,8 +511,58 @@ SELECT SUM(ok = 1) AS applied, SUM(ok = 0) AS conflicts, COUNT(*) AS total FROM 
 
 // shows who works on what on the monitoring page (.catalog-work/activity.json); without --agent it clears the entry
 function activity() { writeJson(path.join(WORK, "activity.json"), opt("agent") ? { agent: opt("agent"), batch: opt("batch"), productId: opt("product") ? Number(opt("product")) : undefined, step: opt("step"), at: now() } : { agent: null, at: now() }); }
+/** Deterministic split of the untouched queue by data richness → .catalog-work/classify.json (read-only, state.json untouched). */
+function classifyCmd() {
+  const state = loadState(); const rows: Record<string, unknown>[] = []; const counts: Record<string, number> = {};
+  for (const q of readQueue()) {
+    if (state.products[q.productId] && !canGenerate(state.products[q.productId], MAX_ATTEMPTS)) continue;
+    const c = classifySource(q.source); const k = `${c.cls}/${c.tier}`; counts[k] = (counts[k] ?? 0) + 1;
+    rows.push({ productId: q.productId, name: q.source.name, brand: q.source.brand, ...c });
+  }
+  writeJson(path.join(WORK, "classify.json"), { at: now(), counts, items: rows });
+  console.log(JSON.stringify({ remaining: rows.length, counts }, null, 2));
+}
+/** Read-only re-check of already approved/imported texts against the CURRENT rules → .catalog-work/audit/content-audit.json. Changes nothing. */
+function auditContent() {
+  const state = loadState(); const byErr: Record<string, number> = {}; const items: unknown[] = [];
+  let checked = 0;
+  for (const b of loadAllBatches()) {
+    if (!b.input || !b.output?.items) continue;
+    const src = new Map(b.input.items.map(q => [q.productId, q]));
+    for (const g of b.output.items as Generated[]) {
+      const st = state.products[g.productId]?.status; const q = src.get(g.productId);
+      if (!q || !["imported", "staged_low"].includes(st ?? "") || state.products[g.productId]?.batch !== b.id) continue;
+      checked++;
+      const r = validateGenerated(g, q.source);
+      const cl = classifySource(q.source);
+      if (r.errors.length) { for (const e of r.errors) { const k = e.replace(/[„“"].*$/, "").replace(/d+/g, "N").slice(0, 60); byErr[k] = (byErr[k] ?? 0) + 1; } items.push({ productId: g.productId, batch: b.id, status: st, class: cl.cls, errors: r.errors, description: g.description }); }
+    }
+  }
+  fs.mkdirSync(path.join(WORK, "audit"), { recursive: true });
+  writeJson(path.join(WORK, "audit", "content-audit.json"), { at: now(), checked, flagged: items.length, byErr, items });
+  console.log(JSON.stringify({ checked, flagged: items.length, byErr }, null, 2));
+}
+/** Merges researcher output (.catalog-work/research/<batch>.json) into the batch: only facts with an https URL and a verbatim quote that contains the value are accepted. Facts go to input.json/writer.json `research` and the cache. */
+function researchMerge(id: string) {
+  const { dir, input } = loadBatch(id);
+  const res = readJson<{ items: Array<{ productId: number; facts?: Array<{ label: string; value: string; url: string; quote: string }> }> }>(path.join(WORK, "research", `${id}.json`));
+  if (!res) throw new Error(`Няма проучване за ${id}`);
+  const writerFile = path.join(dir, "writer.json"); const writer = readJson<{ items: Array<Record<string, unknown>> }>(writerFile);
+  let accepted = 0, dropped = 0; const cache: string[] = [];
+  for (const r of res.items) {
+    const facts = acceptFacts(r.facts);
+    dropped += (r.facts?.length ?? 0) - facts.length; accepted += facts.length;
+    const clean = facts.map(({ label, value, url }) => ({ label, value, url }));
+    const q = input.items.find(x => x.productId === r.productId); if (q && clean.length) q.source.research = { facts: clean };
+    const w = writer?.items.find(x => x.productId === r.productId); if (w && clean.length) w.research = { facts: clean };
+    cache.push(JSON.stringify({ productId: r.productId, at: now(), facts }));
+  }
+  writeJson(path.join(dir, "input.json"), input); if (writer) writeJson(writerFile, writer);
+  fs.appendFileSync(path.join(WORK, "research", "cache.jsonl"), cache.join(String.fromCharCode(10)) + String.fromCharCode(10));
+  console.log(`Проучване ${id}: приети ${accepted} факта, отхвърлени ${dropped} (без https/цитат).`);
+}
 const commands: Record<string, () => unknown> = {
-  activity, check,
+  "research-merge": () => researchMerge(positional[0]), activity, check, classify: classifyCmd, "audit-content": auditContent,
   audit, batch, status, export: exportPatch,
   validate: () => validate(positional[0]),
   import: () => importBatch(positional[0]),

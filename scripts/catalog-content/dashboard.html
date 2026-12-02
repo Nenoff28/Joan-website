@@ -16,13 +16,18 @@ main{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:12px;padding
 h2{font-size:14px;margin:0 0 6px}pre{white-space:pre-wrap;margin:0;font:inherit}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:1000px){.cols{grid-template-columns:1fr}}
 ul{margin:4px 0;padding-left:18px}a{color:var(--acc)}.mut{color:var(--mut)}.mt{margin-top:10px}
+.stats{padding:12px 16px 0}.sgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.sc{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;border-top:4px solid var(--line)}.sc b{display:block;font-size:30px;line-height:1.15;font-variant-numeric:tabular-nums}.sc span{font-size:12px;color:var(--mut)}
+.sc[data-filter]{text-align:left;font:inherit;cursor:pointer;color:var(--ink)}.sc[data-filter]:hover,.sc[data-filter]:focus-visible{border-color:var(--acc)}.sc.g{border-top-color:#12b76a}.sc.g b{color:var(--ok)}.sc.y{border-top-color:#f79009}.sc.y b{color:var(--warn)}.sc.r{border-top-color:#f04438}.sc.r b{color:var(--bad)}
+.big{margin-top:10px;padding:12px}.big .bar{height:22px;border-radius:11px}.big h2 b{font-size:24px}.wl{margin:8px 0 0;padding:6px 10px;border-radius:8px;font-size:13px}
 </style></head><body>
-<header><h1>ЖОАН · AI екип за каталога</h1><span id="act" class="pill"></span><span class="pill">само за четене · joan_dryrun</span><span id="at" class="mut"></span></header>
+<header><h1>ЖОАН · AI екип за каталога</h1><span class="nav"><button data-v="monitor" class="on">Мониторинг</button> <button data-v="review">Ръчен преглед</button></span><span id="act" class="pill"></span><span class="pill">мониторинг само за четене</span><span id="at" class="mut"></span></header>
+<div class="stats" id="stats"></div>
 <main><aside><div class="card"><h2>Партиди</h2><div id="batches"></div></div><div class="card mt"><h2>Продукти</h2><div id="list"></div></div><div class="card mt"><h2>Журнал на събитията</h2><div id="log" class="mut" style="font-size:12px;max-height:180px;overflow:auto"></div></div></aside><section id="detail" class="card"><span class="mut">Изберете продукт</span></section></main>
 <script>
 const $=id=>document.getElementById(id);let sel=null,data=null;
 const esc=s=>String(s==null?"":s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
-const label={imported:["публикуван (dry-run)","ok"],staged_low:["чернова · ниска увереност","warn"],rejected:["отхвърлен","bad"],validation_failed:["отхвърлен (програмно)","bad"],approved:["одобрен","ok"],batched:["чака","mut"],generated:["генериран","warn"]};
+const label={imported:["Импорт в историята на партидата","ok"],staged_low:["чернова · ниска увереност","warn"],rejected:["отхвърлен","bad"],validation_failed:["отхвърлен (програмно)","bad"],approved:["одобрен","ok"],batched:["чака","mut"],generated:["генериран","warn"]};
 const pill=s=>{const l=label[s]||[s,""];return '<span class="pill '+l[1]+'">'+l[0]+'</span>'};
 // review status ≠ import status: an approved product with low confidence is only a draft and is not written until import says so
 const pillP=p=>{if(p.import)return pill(p.state);if(p.state==="approved")return p.generated&&p.generated.confidence==="ниска"?'<span class="pill warn">одобрен от рецензент · ще е чернова (ниска увереност) · още не е записан</span>':'<span class="pill ok">одобрен от рецензент · още не е записан</span>';return pill(p.state)};
@@ -33,12 +38,42 @@ function ev(e){let t=new Date(e.ts).toLocaleTimeString("bg")+" · "+(evName[e.ty
   if(e.type==="review_result")t+=" — <b class='ok'>одобрени "+e.approved+"</b>, чернови "+e.drafts+", <b class='bad'>отхвърлени "+e.rejected+"</b>"+(e.rejectedItems||[]).map(r=>"<br>&nbsp;&nbsp;✖ "+esc(r.name||("ID "+r.productId))+(r.sku?" (№"+esc(r.sku)+")":"")+(r.cause?" ["+esc(r.cause)+"]":"")+": "+esc(r.reason)).join("");
   if(e.type==="agent_stop"&&e.ok===false)t+=" <b class='bad'>✖ без резултат: "+esc(e.note||"")+"</b>";else if(e.detail)t+=" — "+esc(e.detail);
   if(e.result)t+=" → "+esc(e.result);if(e.error)t+=" ✖ "+esc(e.error);if(e.note&&e.type==="agent_start")t+=" ("+esc(e.note)+")";return t}
+function stats(){
+  const s=data.stats?.current,n=x=>x==null?"–":x.toLocaleString("bg");
+  if(!s){$("stats").innerHTML='<div class="card"><b>Няма потвърдена статистика от joan_local</b>'+((data.stats&&data.stats.warnings)||[]).map(w=>'<div class="wl warn">'+esc(w)+'</div>').join("")+'</div>';return}
+  const c=(k,v,l,tab,t)=>{
+    const tag=tab?"button":"div";
+    return '<'+tag+' class="sc '+k+'"'+(tab?' type="button" data-filter="'+tab+'"':'')+'><span>'+l+'</span><b>'+n(v)+'</b><span>'+(t||"")+'</span></'+tag+'>';
+  };
+  const counts=s.counts;
+  const seg=(v,col)=>'<i style="width:'+(s.eligible?v/s.eligible*100:0)+'%;background:'+col+'"></i>';
+  $("stats").innerHTML='<div class="sgrid">'
+   +c("",s.published,"Общо публикувани артикули",null,"Публичен каталог в joan_local")
+   +c("",s.eligible,"Допустими за AI","eligible")
+   +c("g",counts.ready,"Готови преди AI","ready")
+   +c("g",counts.imported,"Публикувани от AI","imported","Потвърдени в joan_local")
+   +c("g",counts.manual,"Ръчно публикувани","manual","Потвърдени в joan_local")
+   +c("g",s.completed,"Общо завършени","completed","Готови преди AI + AI + ръчно публикувани")
+   +c("y",counts.draft,"Чернови за преглед","draft")
+   +c("r",counts.rejected,"Отхвърлени","rejected")
+   +c("",counts.unprocessed,"Необработени","unprocessed")
+   +c("",counts.skipped,"Пропуснати","skipped")
+   +c("y",counts.processing,"В процес на обработка","processing")
+   +c("y",s.requeue,"Чакат повторна обработка","requeue","Допълнителен флаг, извън сбора по статус")
+   +c("",s.remaining,"Общо оставащи","remaining","Допустими минус завършени")
+   +(s.recoveredDrafts==null?"":c("g",s.recoveredDrafts,"Възстановени чернови",null))
+   +(s.recoveredRejected==null?"":c("g",s.recoveredRejected,"Възстановени отхвърлени",null))
+   +'</div><div class="card big"><h2><b>'+n(s.percent)+'%</b> завършени допустими продукти <span class="mut">('+n(s.completed)+' от '+n(s.eligible)+')</span></h2>'
+   +'<div class="bar">'+seg(counts.ready,"#6ce9a6")+seg(counts.imported,"#12b76a")+seg(counts.manual,"#079455")+seg(counts.draft,"#f79009")+seg(counts.rejected,"#f04438")+'</div>'
+   +((data.stats&&data.stats.warnings)||[]).map(w=>'<div class="wl warn">'+esc(w)+'</div>').join("")+'</div>';
+  $("stats").querySelectorAll("[data-filter]").forEach(b=>b.onclick=()=>openMetric(b.dataset.filter));
+}
 function render(){
-  if(!data)return;const a=data.activity||{};const st=a.state||"idle";
+  if(!data)return;stats();const a=data.activity||{};const st=a.state||"idle";
   $("act").className="pill "+(st==="running"?"warn live":st==="idle"?"":"bad");
   const pr=a.product?(" · "+(a.product.name||("ID "+a.product.id))+(a.product.sku?" (№"+a.product.sku+")":"")):"";const pg=a.total?(" · "+(a.done||0)+"/"+a.total):"";
   $("act").textContent=st==="running"?("▶ "+a.who+" · "+(a.batch||"")+pr+pg+" · "+(a.step||"")):st==="interrupted"?("⚠ ПРЕКЪСНАТО · "+a.who+" · "+(a.batch||"")+" · "+(a.note||"")):st==="error"?("✖ грешка · "+a.who+" · "+(a.note||"")):("■ нищо не работи"+(a.step?" · "+a.step:""));
-  $("at").textContent="обновено "+new Date(data.at).toLocaleTimeString("bg");
+  $("at").textContent="Последна синхронизация "+new Date(data.at).toLocaleTimeString("bg");
   $("batches").innerHTML=data.batches.map(b=>{const t=b.total||1,s=b.states,seg=(n,c)=>'<i style="width:'+n/t*100+'%;background:'+c+'"></i>';
     return '<div style="margin-bottom:10px"><b>'+b.id+'</b> <span class="mut">'+b.total+' прод. · ген '+b.generated+' · валид '+b.validated+' · рецензия '+b.reviewed+' · запис '+b.imported+' · '+b.stage+' · обработени '+b.processed+', остават '+b.remaining+'</span><div class="bar">'+seg(s.imported||0,"#12b76a")+seg(s.staged_low||0,"#f79009")+seg((s.rejected||0)+(s.validation_failed||0),"#f04438")+'</div></div>'}).join("");
   $("log").innerHTML=(data.events||[]).map(ev).join("<br>");
@@ -46,7 +81,7 @@ function render(){
   document.querySelectorAll(".row").forEach(r=>r.onclick=()=>{sel=+r.dataset.id;render()});
   const p=[...data.products].reverse().find(x=>x.productId===sel);if(!p)return;const g=p.generated,v=p.validation,r=p.review;
   $("detail").innerHTML='<h2>'+esc(p.name)+'</h2><div class="mut">Артикул №'+esc(p.sku)+' · ID '+p.productId+' · '+esc(p.brand||"без марка")+' · '+esc(p.category)+' · партида '+p.batch+'</div>'
-  +'<p>'+pillP(p)+' '+(p.url?'<a href="'+p.url+'" target="_blank" rel="noopener">страницата в магазина (dry-run)</a>':"")+'</p>'
+  +'<p>'+pillP(p)+' '+(p.url?'<a href="'+p.url+'" target="_blank" rel="noopener">страницата в магазина (localhost:3000)</a>':"")+'</p>'
   +'<div class="cols"><div><h2>Оригинално описание</h2><pre>'+(esc(p.original.description)||"(празно)")+'</pre><h2 class="mt">Оригинални характеристики</h2>'+list(p.original.features)+'</div>'
   +'<div><h2>Ново описание</h2><pre>'+(g?esc(g.description):"(още няма)")+'</pre><h2 class="mt">Нови характеристики</h2>'+(g?list(g.features):"")
   +'<h2 class="mt">SEO заглавие</h2>'+(g?esc(g.seo_title):"")+'<h2 class="mt">SEO описание</h2>'+(g?esc(g.seo_description):"")+'<h2 class="mt">Ключови думи</h2>'+(g?esc(g.keywords):"")+'<div class="mut mt">увереност: '+(g?esc(g.confidence):"—")+'</div></div></div>'
@@ -54,8 +89,132 @@ function render(){
   +'<div>Рецензент: '+(r?(r.decision==="approve"?'<span class="pill ok">одобрен</span>':'<span class="pill bad">отхвърлен'+(r.cause?" · "+esc(r.cause):"")+'</span>'):"—")+(r&&r.reasons&&r.reasons.length?list(r.reasons):"")+'</div>'
   +'<div>Запис: '+(p.import?esc(p.import.result)+(p.import.fields&&p.import.fields.length?" ["+p.import.fields.join(", ")+"]":""):"—")+'</div>';
 }
-async function tick(){try{data=await(await fetch("/api/data",{cache:"no-store"})).json();
-  if(sel===null){const q=new URLSearchParams(location.search).get("p");const last=data.products[data.products.length-1];sel=q?+q:(last?last.productId:null)}
-  render()}catch(e){$("at").textContent="няма връзка"}}
+let syncing=false;
+async function tick(){
+  if(syncing)return;
+  syncing=true;
+  try{
+    const response=await fetch("/api/data",{cache:"no-store"});
+    if(!response.ok)throw Error("dashboard data unavailable");
+    const next=await response.json();
+    if(!Array.isArray(next.products))throw Error("dashboard data unavailable");
+    data=next;
+    if(sel===null){const q=new URLSearchParams(location.search).get("p");const last=data.products[data.products.length-1];sel=q?+q:(last?last.productId:null)}
+    render();
+  }catch(e){
+    $("at").textContent=data?"Връзката е прекъсната · последна синхронизация "+new Date(data.at).toLocaleTimeString("bg"):"Няма връзка";
+  }finally{syncing=false}
+}
 tick();setInterval(tick,2000);
-</script></body></html>
+</script><style>
+.nav button,.tabs button,.act button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:6px 12px;cursor:pointer}
+.nav button.on,.tabs button.on{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc);font-weight:600}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.tabs b{margin-left:6px;font-variant-numeric:tabular-nums}
+.filt{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.filt input,.filt select{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);min-width:0}
+#rv{padding:12px 16px;display:none}#rv.show{display:block}
+.rgrid{display:grid;grid-template-columns:minmax(280px,380px) 1fr;gap:12px;align-items:start}@media(max-width:900px){.rgrid{grid-template-columns:1fr}}
+.li{padding:8px;border-radius:8px;cursor:pointer;border:1px solid transparent;border-bottom-color:var(--line)}.li:hover,.li.sel{border-color:var(--acc)}.li small{color:var(--mut)}
+.pg{display:flex;gap:8px;align-items:center;margin-top:8px}.pg button{font:inherit;padding:4px 10px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;cursor:pointer}
+.fld{margin-top:12px}.fld h3{font-size:13px;margin:0 0 4px}.c3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}@media(max-width:1200px){.c3{grid-template-columns:1fr}}
+.c3>div{min-width:0}.c3 .h{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;display:flex;justify-content:space-between;gap:6px}
+.box{white-space:pre-wrap;word-break:break-word;border:1px solid var(--line);border-radius:8px;padding:8px;min-height:36px;background:var(--bg)}
+.c3 textarea{width:100%;min-height:90px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);resize:vertical}
+ins{background:var(--okb);color:var(--ok);text-decoration:none}del{background:var(--badb);color:var(--bad)}
+.act{position:sticky;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:8px 0;margin-top:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.act .go{background:#067647;color:#fff;border-color:#067647}.act .no{color:var(--bad)}
+.msg{padding:6px 10px;border-radius:8px;margin-top:6px}.thumb{width:96px;height:96px;object-fit:contain;border:1px solid var(--line);border-radius:8px;background:#fff;float:right;margin-left:10px}
+.cnt{font-size:11px;color:var(--mut)}.cnt.over{color:var(--bad)}.dry{background:var(--warnb);color:var(--warn);padding:6px 16px;font-weight:600;display:none}
+</style>
+<div id="dry" class="dry">ТЕСТОВ РЕЖИМ: „Одобри и импортирай“ изпълнява всички проверки и заявки, но връща транзакцията назад — в базата не се записва нищо.</div>
+<div id="rv">
+<div class="tabs" id="tabs"></div>
+<div class="filt"><input id="fq" placeholder="Търсене: име, ID, код" size="22"><select id="fcat"><option value="">Всички категории</option></select><select id="fbatch"><option value="">Всички партиди</option></select><input id="freason" placeholder="Причина (текст)" size="16"><select id="fconf"><option value="">Всяка увереност</option><option value="high">Висока</option><option value="low">Ниска</option></select><select id="fsort"><option value="newest">Най-нови първо</option><option value="oldest">Най-стари първо</option></select></div>
+<div class="rgrid"><div class="card"><div id="rlist"></div><div class="pg" id="pg"></div></div><div class="card" id="ed"><span class="mut">Изберете продукт от списъка</span></div></div>
+</div>
+<script>
+const R={tab:"eligible",page:1,size:40,items:[],total:0,cur:null,det:null,base:null,dirty:false,listRequest:0};
+const TABN={eligible:"Всички допустими",completed:"Общо завършени",ready:"Готови преди AI",imported:"Публикувани от AI",manual:"Ръчно публикувани",remaining:"Общо оставащи",draft:"Чернови",rejected:"Отхвърлени",processing:"В процес",skipped:"Пропуснати",unprocessed:"Необработени",requeue:"За повторна обработка"};
+const FK=[["name","Наименование",1],["description","Пълно описание",6],["features","Технически характеристики (по един ред: Характеристика: Стойност)",6],["seo_title","SEO заглавие",2],["seo_description","Meta description",3],["keywords","Ключови думи (със запетая)",2]];
+const LIM={name:500,seo_title:500,keywords:255};
+const j=async(u,o)=>{const r=await fetch(u,o);return r.json()};
+const post=(a,b)=>j("/api/manual/"+a,{method:"POST",headers:{"content-type":"application/json","x-joan-manual":"1"},body:JSON.stringify(b)});
+function wdiff(a,b){const x=String(a).split(/(\s+)/),y=String(b).split(/(\s+)/);if(x.length*y.length>400000)return esc(b);
+ const n=x.length,m=y.length,L=Array.from({length:n+1},()=>new Uint16Array(m+1));
+ for(let i=n-1;i>=0;i--)for(let k=m-1;k>=0;k--)L[i][k]=x[i]===y[k]?L[i+1][k+1]+1:Math.max(L[i+1][k],L[i][k+1]);
+ let i=0,k=0,o="";while(i<n&&k<m){if(x[i]===y[k]){o+=esc(y[k]);i++;k++}else if(L[i+1][k]>=L[i][k+1]){if(x[i].trim())o+="<del>"+esc(x[i])+"</del>";i++}else{o+=y[k].trim()?"<ins>"+esc(y[k])+"</ins>":esc(y[k]);k++}}
+ while(i<n){if(x[i].trim())o+="<del>"+esc(x[i])+"</del>";i++}while(k<m){o+=y[k].trim()?"<ins>"+esc(y[k])+"</ins>":esc(y[k]);k++}return o}
+const SP={ready:["Готов преди AI","ok"],imported:["импортиран","ok"],draft:["чернова","warn"],rejected:["отхвърлен","bad"],skipped:["пропуснат",""],manual:["ръчно одобрен","ok"],unprocessed:["необработен",""],processing:["в обработка","warn"]};
+const spill=s=>{const l=SP[s]||[s,""];return '<span class="pill '+l[1]+'">'+l[0]+'</span>'};
+function qs(){const g=id=>document.getElementById(id).value;return new URLSearchParams({tab:R.tab,q:g("fq"),category:g("fcat"),batch:g("fbatch"),reason:g("freason"),conf:g("fconf"),sort:g("fsort"),page:R.page,size:R.size})}
+function openMetric(tab){
+  ["fq","fcat","fbatch","freason","fconf"].forEach(id=>$(id).value="");
+  R.tab=tab;R.page=1;view("review");
+}
+async function loadList(){
+ const request=++R.listRequest;
+ const d=await j("/api/list?"+qs());
+ if(request!==R.listRequest)return;
+ if(!Array.isArray(d.items)||!d.counts){$("rlist").textContent=d.error||"Няма потвърдена статистика от joan_local";$("pg").textContent="";$("tabs").textContent="";return}
+ const pages=Math.max(1,Math.ceil(d.total/R.size));
+ if(R.page>pages){R.page=pages;return loadList()}
+ R.items=d.items;R.total=d.total;
+ $("tabs").innerHTML=Object.keys(TABN).map(k=>'<button type="button" data-t="'+k+'" class="'+(R.tab===k?"on":"")+'">'+TABN[k]+'<b>'+(d.counts[k]??(R.tab===k?d.total:"–"))+'</b></button>').join("");
+ $("tabs").querySelectorAll("button").forEach(b=>b.onclick=()=>{R.tab=b.dataset.t;R.page=1;loadList()});
+ const fill=(id,arr,all)=>{const s=$(id),v=s.value;s.innerHTML='<option value="">'+all+'</option>'+arr.map(c=>'<option>'+esc(c)+'</option>').join("");s.value=v};fill("fcat",d.categories,"Всички категории");fill("fbatch",d.batches,"Всички партиди");
+ $("rlist").innerHTML=d.items.map(i=>'<div class="li '+(R.cur===i.id?"sel":"")+'" data-id="'+i.id+'"><b>'+esc(i.name)+'</b><br><small>ID '+i.id+' · №'+esc(i.sku||"—")+' · '+esc(i.batch||"—")+'</small> '+spill(i.status)+(i.confidence?' <span class="pill '+(i.confidence==="low"?"warn":"")+'">'+(i.confidence==="low"?"ниска":"висока")+'</span>':"")+(i.requeue?' <span class="pill">↻ AI</span>':"")+(i.reason?'<br><small>'+esc(i.reason.slice(0,140))+'</small>':"")+'</div>').join("")||'<span class="mut">Няма продукти</span>';
+ $("rlist").querySelectorAll(".li").forEach(e=>e.onclick=()=>openP(+e.dataset.id));
+ $("pg").innerHTML='<button id="pp">‹</button> стр. '+R.page+' / '+pages+' · '+d.total+' продукта <button id="pn">›</button>';
+ $("pp").onclick=()=>{if(R.page>1){R.page--;loadList()}};$("pn").onclick=()=>{if(R.page<pages){R.page++;loadList()}}}
+function form(){const f={};FK.forEach(([k])=>f[k]=$("e_"+k).value);return f}
+const dirtyNow=()=>R.det&&JSON.stringify(form())!==R.base;
+async function autosave(){if(R.cur&&dirtyNow()){await post("draft",{id:R.cur,form:form()});R.base=JSON.stringify(form())}}
+async function openP(id,silent){await autosave();const d=await j("/api/product?id="+id);if(d.error){$("ed").innerHTML='<span class="bad">'+esc(d.error)+'</span>';return}
+ R.cur=id;R.det=d;const f0=d.draft||d.db&&d.db.form||{};R.dbBaseline=d.db&&d.db.baseline;
+ const it=d.item||{},v=d.validation,rv=d.review,g=d.generated,db=d.db,mine=d.draft||(d.ai||db&&db.form);
+ const notes=[].concat(rv?[ "Рецензент: "+(rv.decision==="approve"?"одобрен":"отхвърлен")+(rv.cause?" ["+rv.cause+"]":"")].concat(rv.reasons||[]):[]).concat(v?(v.errors||[]).map(x=>"Проверка ✖ "+x).concat((v.warnings||[]).map(x=>"Проверка ⚠ "+x)):[]).concat(d.state&&d.state.note?["State: "+d.state.note]:[]).concat(d.manual&&d.manual.rejected?["Ръчно отхвърлен: "+d.manual.rejected.note]:[]).concat(d.previousRejection?["Предишно отхвърляне: "+JSON.stringify(d.previousRejection)]:[]);
+ let h=(db&&db.image?'<img class="thumb" src="'+esc(db.image)+'" alt="'+esc(db.imageAlt||"")+'">':"")+'<h2>'+esc(it.name||"")+'</h2><div class="mut">ID '+id+' · код №'+esc(it.sku||"—")+' · '+esc(it.brand||"без производител")+' · '+esc(it.category||(db&&db.category)||"")+' · партида '+esc(it.batch||"—")+'</div>'
+  +'<p>'+spill(it.status)+(g?' <span class="pill '+(g.confidence==="ниска"?"warn":"")+'">увереност: '+esc(g.confidence)+'</span>':"")+(db&&db.ai?' <span class="pill">в базата: '+esc(db.ai.aiProvider||"")+' / '+esc(db.ai.aiStatus)+'</span>':' <span class="pill">в базата: няма AI запис</span>')+(d.url?' <a href="'+esc(d.url)+'" target="_blank" rel="noopener">страница в магазина (localhost:3000)</a>':"")+'</p>'
+  +(notes.length?'<div class="msg warn"><b>Защо не е автоматично одобрен / бележки</b>'+list(notes)+'</div>':"")
+  +'<div class="mut">Източници: '+(g&&g.source_urls&&g.source_urls.length?g.source_urls.map(u=>'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+esc(u)+'</a>').join(", "):"няма (агентите работят само с каталожните данни)")+'</div>';
+ FK.forEach(([k,l,rows])=>{const dbv=db?db.form[k]:"",aiv=d.ai?d.ai[k]:null;
+  const orig=k==="description"?d.original.description:k==="features"?(d.original.features||[]).join("\n"):null;
+  h+='<div class="fld"><h3>'+l+'</h3><div class="c3"><div><div class="h"><span>Текущо в базата</span></div><div class="box">'+(esc(dbv)||'<span class="mut">(празно)</span>')+'</div>'+(orig!=null&&orig!==dbv?'<details><summary class="mut">Оригинал при одита</summary><div class="box">'+esc(orig)+'</div></details>':"")+'</div>'
+   +'<div><div class="h"><span>AI предложение (разлика спрямо базата)</span>'+(aiv!=null?'<a href="#" data-cp="ai" data-k="'+k+'">→ копирай</a>':"")+'</div><div class="box">'+(aiv!=null?wdiff(dbv,aiv):'<span class="mut">няма AI предложение</span>')+'</div></div>'
+   +'<div><div class="h"><span>Моята версия</span><span><a href="#" data-cp="db" data-k="'+k+'">← от базата</a> <span class="cnt" id="n_'+k+'"></span></span></div><textarea id="e_'+k+'" rows="'+rows+'"></textarea><div class="box" id="df_'+k+'" style="margin-top:4px;display:none"></div></div></div></div>'});
+ h+='<div class="mut mt">Кратко описание: в системата няма отделно поле (страницата разделя пълното описание сама), затова не се редактира отделно.</div>'
+  +(d.history.length?'<details class="mt"><summary>История на ръчните действия ('+d.history.length+')</summary>'+d.history.map(x=>'<div class="mut">'+new Date(x.at).toLocaleString("bg")+' · '+esc(x.action)+(x.dry?" (тест)":"")+(x.changed?" · "+esc(x.changed.join(", ")):"")+'</div>').join("")+'</details>':"")
+  +'<div id="warn"></div><div id="msg"></div><div class="act"><button id="bprev">◀ Предишен</button><button id="bnext">Следващ ▶</button><button id="bdraft">Запази като чернова</button><button id="bcheck">Провери</button><button id="bok" class="go">Одобри и импортирай</button><button id="bno" class="no">Отхвърли</button><button id="brest">Възстанови оригинала</button><button id="brq">'+(it.requeue?"Махни от повторна AI обработка":"Маркирай за повторна AI обработка")+'</button><label id="ovl" style="display:none"><input type="checkbox" id="ov"> одобри въпреки програмните грешки</label></div>';
+ $("ed").innerHTML=h;
+ FK.forEach(([k])=>{const t=$("e_"+k);t.value=mine?mine[k]||"":"";t.oninput=upd;});R.base=JSON.stringify(Object.assign({},mine?FK.reduce((o,[k])=>(o[k]=mine[k]||"",o),{}):{}));R.base=JSON.stringify(form());
+ $("ed").querySelectorAll("[data-cp]").forEach(a=>a.onclick=e=>{e.preventDefault();const k=a.dataset.k,src=a.dataset.cp==="ai"?d.ai:db.form;$("e_"+k).value=src[k]||"";upd()});
+ $("bprev").onclick=()=>step(-1);$("bnext").onclick=()=>step(1);$("bdraft").onclick=saveDraft;$("bcheck").onclick=()=>run("check");$("bok").onclick=()=>run("approve");$("bno").onclick=rejectP;$("brest").onclick=restoreP;$("brq").onclick=reqP;
+ $("ed").onkeydown=e=>{if(e.ctrlKey&&e.key==="Enter")run("approve")};
+ upd();document.querySelectorAll(".li").forEach(e=>e.classList.toggle("sel",+e.dataset.id===id));if(!silent)$("ed").scrollIntoView({block:"nearest"})}
+function upd(){const d=R.det,db=d.db?d.db.form:{};FK.forEach(([k])=>{const v=$("e_"+k).value,n=$("n_"+k),lim=LIM[k];n.textContent=v.length+(lim?"/"+lim:"");n.className="cnt"+(lim&&v.length>lim?" over":"");
+ const df=$("df_"+k);if(v!==(db[k]||"")){df.style.display="block";df.innerHTML=wdiff(db[k]||"",v)}else df.style.display="none"})}
+const msg=(t,c)=>{$("msg").innerHTML='<div class="msg '+(c||"")+'">'+t+'</div>'};
+async function saveDraft(){await post("draft",{id:R.cur,form:form()});R.base=JSON.stringify(form());msg("Черновата е запазена (само в дашборда, не в магазина).","ok");loadList()}
+async function run(a){const body={id:R.cur,form:form(),baseline:R.dbBaseline,override:$("ov")&&$("ov").checked,evidenceToken:R.checkedEvidence?.id===R.cur?R.checkedEvidence.token:null};
+ if(a==="approve"&&!confirm("Одобрявам и записвам в joan_local продукт ID "+R.cur+"?"))return;
+ msg("Изпълнява се…");const r=await post(a,body);
+ const errs=(r.errors||[]).map(x=>"✖ "+x),hard=(r.hard||[]).map(x=>"✖ "+x),w=(r.warnings||[]).map(x=>"⚠ "+x);
+ if(a==="check"&&R.cur===body.id)R.checkedEvidence={id:body.id,token:errs.length||hard.length?null:r.evidenceToken};
+ if(a==="check"||!r.ok){$("ovl").style.display=r.errors&&r.errors.length&&!(r.hard||[]).length?"":"none";msg((errs.length||hard.length?"<b>Не минава:</b>":"<b>Минава всички програмни проверки.</b>")+list(hard.concat(errs,w)),errs.length||hard.length?"bad":"ok");return}
+ await post("draft",{id:R.cur,form:form()}).catch(()=>{});msg("<b>"+(r.dry?"ТЕСТ (върнато назад): щеше да се запише ":"Записано в joan_local: ")+"</b>"+(r.changed.length?esc(r.changed.join(", ")):"без промени по полетата")+(w.length?list(w):""),"ok");
+ R.base=JSON.stringify(form());loadList();if(!r.dry)setTimeout(()=>step(1),600)}
+async function rejectP(){const n=prompt("Причина за отхвърляне (по желание):","");if(n===null)return;await post("reject",{id:R.cur,note:n});msg("Отхвърлен ръчно.","bad");loadList()}
+async function reqP(){const on=!(R.det.manual&&R.det.manual.requeue);await post("requeue",{id:R.cur,on});msg(on?"Маркиран за повторна AI обработка (списък в „За повторна AI обработка“). Агентите го вземат само когато pipeline-ът бъде настроен да чете този списък.":"Маркировката е махната.","ok");openP(R.cur,true);loadList()}
+async function restoreP(){if(R.det.db&&R.det.db.canRestore){if(!confirm("Връщам съдържанието на ID "+R.cur+" от резервното копие в базата (като „Възстанови“ в админа)?"))return;const r=await post("restore",{id:R.cur});if(!r.ok){msg(esc(r.error),"bad");return}msg(r.dry?"ТЕСТ: щеше да се възстанови.":"Възстановено от резервното копие.","ok");openP(R.cur,true);loadList()}else{FK.forEach(([k])=>$("e_"+k).value=R.det.db.form[k]||"");upd();msg("Няма резервно копие — полетата са върнати към текущото съдържание в базата (още не е записано).","warn")}}
+async function step(dir){const i=R.items.findIndex(x=>x.id===R.cur),n=R.items[i+dir];if(n){openP(n.id);return}
+ if(dir>0&&R.page*R.size<R.total){R.page++;await loadList();if(R.items[0])openP(R.items[0].id)}else if(dir<0&&R.page>1){R.page--;await loadList();if(R.items.length)openP(R.items[R.items.length-1].id)}}
+// refresh: lists/counts every 5s; the open editor is never re-rendered, only a conflict warning is shown
+async function refresh(){if(!$("rv").classList.contains("show"))return;try{await loadList();if(R.cur){const d=await j("/api/product?id="+R.cur);if(d.db&&d.db.baseline!==R.dbBaseline)$("warn").innerHTML='<div class="msg bad">⚠ Продуктът е променен в базата след като го отвори (агент/друг запис). Твоите редакции са запазени тук, но „Одобри“ ще откаже — отвори продукта наново (редакциите се пазят като чернова).</div>'}}catch(e){}}
+["fq","freason"].forEach(i=>$(i).oninput=()=>{R.page=1;clearTimeout(R.t);R.t=setTimeout(loadList,300)});["fcat","fbatch","fconf","fsort"].forEach(i=>$(i).onchange=()=>{R.page=1;loadList()});
+window.addEventListener("beforeunload",e=>{if(dirtyNow()){e.preventDefault();e.returnValue=""}});
+function view(v){$("rv").classList.toggle("show",v==="review");document.querySelector("main").style.display=v==="review"?"none":"";$("stats").style.display=v==="review"?"none":"";document.querySelectorAll(".nav button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));if(v==="review"){loadList()}try{history.replaceState(null,"",v==="review"?"#review":location.pathname+location.search)}catch(e){}}
+document.querySelectorAll(".nav button").forEach(b=>b.onclick=()=>view(b.dataset.v));
+setInterval(refresh,5000);
+fetch("/api/data").then(r=>r.json()).then(d=>{if(d.manualDryRun)$("dry").style.display="block"});
+if(location.hash==="#review")view("review");
+</script>
+</body></html>
