@@ -39,6 +39,20 @@ function CategoryHierarchy({ category, selectedPath, onSelect }: { category: Cat
   );
 }
 
+type SavedView = { sort: string; brands: string[]; inStock: boolean; enquiry: boolean; minPrice: string; maxPrice: string; query: string; scroll: number };
+const savedViewKey = (path: string, search: string) => {
+  const params = new URLSearchParams(search);
+  params.delete("page");
+  return `joan:catalogue-view:${path}?${params.toString()}`;
+};
+// sessionStorage can be unavailable (private mode, SSR) - the view is a convenience, never required.
+const readSavedView = (key: string): SavedView | null => {
+  try { return JSON.parse(window.sessionStorage.getItem(key) ?? "null"); } catch { return null; }
+};
+const writeSavedView = (key: string, view: SavedView | null) => {
+  try { if (view) window.sessionStorage.setItem(key, JSON.stringify(view)); else window.sessionStorage.removeItem(key); } catch { /* ignore */ }
+};
+
 function CataloguePage({ showAll = false }: { showAll?: boolean }) {
   const { language } = useLanguage();
   const en = language === "en";
@@ -74,8 +88,44 @@ function CataloguePage({ showAll = false }: { showAll?: boolean }) {
   };
   const clearFilters = () => { resetFilters(); if (promotion) setPromotionFilter(false); };
 
-  useEffect(() => { resetFilters(); setFiltersOpen(false); setPage(requestedPage); }, [category?.slug, selectedPathLabel, requestedPage, showAll]);
-  useEffect(() => { setQuery(urlQuery); }, [urlQuery]);
+  // Remember filters, sort and scroll per listing so the browser Back button returns to the same view.
+  const viewKey = savedViewKey(showAll ? "/products" : `/category/${category?.slug}`, search);
+  const viewKeyRef = useRef(viewKey);
+  const lastViewKey = useRef<string | null>(null);
+  const scrollRef = useRef(0);
+  const pendingScroll = useRef(0);
+  const firstSave = useRef(true);
+  useEffect(() => {
+    if (lastViewKey.current === viewKey) { setPage(requestedPage); return; } // only the page number changed: keep the current filters
+    resetFilters(); setFiltersOpen(false); setPage(requestedPage);
+    viewKeyRef.current = viewKey;
+    lastViewKey.current = viewKey;
+    scrollRef.current = 0;
+    const saved = readSavedView(viewKey);
+    pendingScroll.current = saved?.scroll ?? 0;
+    if (!saved) return;
+    setSort(saved.sort); setSelectedBrands(saved.brands); setInStock(saved.inStock); setEnquiry(saved.enquiry);
+    setMinPrice(saved.minPrice); setMaxPrice(saved.maxPrice);
+    if (!urlQuery) setQuery(saved.query);
+  }, [category?.slug, selectedPathLabel, requestedPage, showAll, viewKey]);
+  const persistView = () => {
+    const defaults = sort === "relevance" && !selectedBrands.length && !inStock && !enquiry && !minPrice && !maxPrice && !query;
+    writeSavedView(viewKeyRef.current, defaults && scrollRef.current < 50 ? null : { sort, brands: selectedBrands, inStock, enquiry, minPrice, maxPrice, query: urlQuery ? "" : query, scroll: scrollRef.current });
+  };
+  const persistViewRef = useRef(persistView);
+  persistViewRef.current = persistView;
+  useEffect(() => {
+    if (firstSave.current) { firstSave.current = false; return; }
+    persistViewRef.current();
+  }, [sort, selectedBrands, inStock, enquiry, minPrice, maxPrice, query]);
+  useEffect(() => {
+    let timer: number | undefined;
+    const onScroll = () => { if (window.location.pathname !== viewKeyRef.current.slice("joan:catalogue-view:".length).split("?")[0]) return; scrollRef.current = window.scrollY; window.clearTimeout(timer); timer = window.setTimeout(() => persistViewRef.current(), 150); };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => { window.removeEventListener("scroll", onScroll); window.clearTimeout(timer); };
+  }, []);
+  const firstUrlQuery = useRef(true);
+  useEffect(() => { if (firstUrlQuery.current) { firstUrlQuery.current = false; if (!urlQuery) return; } setQuery(urlQuery); }, [urlQuery]);
   // Reset to page 1 only when the promotion filter actually changes; on first render this used to override ?page=N.
   const lastPromotion = useRef(promotion);
   useEffect(() => { if (lastPromotion.current !== promotion) { lastPromotion.current = promotion; setPage(1); } }, [promotion]);
@@ -100,6 +150,13 @@ function CataloguePage({ showAll = false }: { showAll?: boolean }) {
     sort: sort as "relevance" | "price-asc" | "price-desc" | "name-asc" | "name-desc",
   }), [category?.slug, enquiry, inStock, maxPrice, minPrice, page, pageSize, promotion, query, selectedBrands, selectedPathLabel, showAll, sort]);
   const cataloguePage = useCataloguePage(catalogueInput);
+  useEffect(() => {
+    if (!cataloguePage.data || !pendingScroll.current) return;
+    const top = pendingScroll.current;
+    pendingScroll.current = 0;
+    // Delay past App's ScrollToTop, which also resets scroll on every navigation.
+    window.setTimeout(() => window.scrollTo({ top, behavior: "instant" }), 150);
+  }, [cataloguePage.data]);
   const brands = cataloguePage.brands;
   const normalizedManufacturerQuery = manufacturerQuery.trim().toLocaleLowerCase("bg-BG");
   const matchingBrands = brands.filter((brand) => !normalizedManufacturerQuery || brand.toLocaleLowerCase("bg-BG").includes(normalizedManufacturerQuery));
