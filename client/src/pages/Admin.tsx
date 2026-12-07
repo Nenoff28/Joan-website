@@ -88,6 +88,8 @@ type ProductForm = {
   discountLabel: string;
   colorName: string;
   colorRgb: string;
+  variantGroup: string;
+  variantLabel: string;
   availability: Availability;
   stockQuantity: string;
   technicalRows: TechnicalRow[];
@@ -115,6 +117,8 @@ type AdminProduct = {
   discount?: string;
   colorName?: string;
   colorRgb?: string;
+  variantGroup?: string;
+  variantLabel?: string;
   availability: string;
   availabilityCode?: Availability;
   stockQuantity?: number;
@@ -1039,6 +1043,8 @@ function AdminProducts({ permissions }: AdminPageProps) {
       discountLabel: product.discount ?? "",
       colorName: product.colorName ?? "",
       colorRgb: product.colorRgb ?? "#d71920",
+      variantGroup: product.variantGroup ?? "",
+      variantLabel: product.variantLabel ?? "",
       availability: product.availabilityCode ?? "on_request",
       stockQuantity: String(product.stockQuantity ?? 0),
       technicalRows: parseTechnicalRows(product.features),
@@ -1081,6 +1087,8 @@ function AdminProducts({ permissions }: AdminPageProps) {
       discountLabel: form.discountLabel.trim() || null,
       colorName: form.colorName.trim() || null,
       colorRgb: form.colorName.trim() ? form.colorRgb : null,
+      variantGroup: form.variantGroup.trim() || null,
+      variantLabel: form.variantLabel.trim() || null,
       availability: form.availability,
       stockQuantity: Math.max(0, Number(form.stockQuantity) || 0),
       features: form.technicalRows.filter(row => row.label.trim() && row.value.trim()).map(row => `${row.label.trim()} — ${row.value.trim()}`),
@@ -1333,6 +1341,29 @@ function AdminProducts({ permissions }: AdminPageProps) {
               </label>
               <p className="admin-form-hint">Тези данни се използват за групиране на цветовите варианти и за кръгчето в публичния каталог.</p>
             </div>}
+            <div className="admin-color-editor" role="group" aria-label="Размер на артикула">
+              <label>
+                Група размери <small>еднаква за всички размери на модела</small>
+                <input
+                  value={form.variantGroup}
+                  placeholder="напр. stenso-obuvka-strong-winters3-6039"
+                  maxLength={160}
+                  aria-invalid={Boolean(formErrors.variantGroup)}
+                  onChange={event => update("variantGroup", event.target.value.toLowerCase())}
+                />
+              </label>
+              <label>
+                Размер <small>напр. 42, M, 2XL</small>
+                <input
+                  value={form.variantLabel}
+                  placeholder="напр. 42"
+                  maxLength={48}
+                  aria-invalid={Boolean(formErrors.variantLabel)}
+                  onChange={event => update("variantLabel", event.target.value)}
+                />
+              </label>
+              <p className="admin-form-hint">Продуктите с една и съща група се показват като една карта в каталога, с избор на размер на страницата на продукта.</p>
+            </div>
           </div>
           <section
             className="admin-seo-panel"
@@ -3453,6 +3484,8 @@ function emptyProductForm(categoryId: number): ProductForm {
     discountLabel: "",
     colorName: "",
     colorRgb: "#d71920",
+    variantGroup: "",
+    variantLabel: "",
     availability: "on_request",
     stockQuantity: "0",
     technicalRows: [{ label: "", value: "" }],

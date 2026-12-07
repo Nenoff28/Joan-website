@@ -34,6 +34,10 @@ export type ManagedProduct = Product & {
   colorName?: string;
   colorRgb?: string;
   colorVariants?: Array<{ slug: string; label: string; sizeLabel: string | null; colorRgb?: string | null; image: string; isCurrent: boolean; isOutOfStock: boolean }>;
+  variantGroup?: string;
+  variantLabel?: string;
+  sizeSummary?: { count: number; labels: string[]; minPrice: number | null; maxPrice: number | null; anyInStock: boolean; label: string | null };
+  sizeVariants?: Array<{ slug: string; label: string; isCurrent: boolean; isOutOfStock: boolean }>;
 };
 
 const staticCategories = fallbackCategories.map((category) => ({ ...category, subcategories: categoryTreeFor(category.slug, category.subcategories) })) as CatalogueCategory[];

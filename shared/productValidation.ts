@@ -20,17 +20,21 @@ export const productPayloadSchema = z.object({
   discountLabel: z.string().trim().max(48, "Промо етикетът трябва да е до 48 знака.").nullable().optional(),
   colorName: z.string().trim().max(120, "Името на цвета трябва да е до 120 знака.").nullable().optional(),
   colorRgb: z.string().regex(/^#[0-9A-Fa-f]{6}$/, "Изберете валиден RGB/HEX цвят.").nullable().optional(),
+  variantGroup: z.string().trim().max(160, "Групата размери трябва да е до 160 знака.").regex(/^[a-z0-9-]*$/, "Групата може да съдържа само малки латински букви, цифри и тире.").transform(value => value || null).nullable().optional(),
+  variantLabel: z.string().trim().max(48, "Размерът трябва да е до 48 знака.").transform(value => value || null).nullable().optional(),
   availability: z.enum(["in_stock", "on_request", "out_of_stock"]),
   stockQuantity: z.number().int("Количеството трябва да е цяло число.").min(0, "Количеството не може да е отрицателно.").max(999999, "Количеството трябва да е до 999999."),
   features: z.array(z.string().trim().min(1).max(180, "Всеки технически ред трябва да е до 180 знака.")).max(30, "Добавете най-много 30 технически реда."),
   isActive: z.boolean(),
+}).superRefine((product, context) => {
+  if (!product.variantGroup !== !product.variantLabel) context.addIssue({ code: z.ZodIssueCode.custom, path: [product.variantGroup ? "variantLabel" : "variantGroup"], message: "Попълнете и размера, и групата." });
 });
 
 const fieldLabels: Record<string, string> = {
   name: "Име", categoryId: "Категория", subcategoryIds: "Подкатегория", description: "Описание", slug: "URL адрес",
   sku: "Вътрешен код", brand: "Марка", imageUrl: "Основна снимка", gallery: "Снимки",
   imageAlt: "Текст на снимките", priceEur: "Цена", oldPriceEur: "Стара цена",
-  stockQuantity: "Количество", features: "Технически данни", availability: "Наличност", colorName: "Име на цвета", colorRgb: "RGB цвят",
+  stockQuantity: "Количество", features: "Технически данни", availability: "Наличност", colorName: "Име на цвета", colorRgb: "RGB цвят", variantGroup: "Група размери", variantLabel: "Размер",
   seoTitle: "SEO заглавие", seoDescription: "SEO описание", seoKeywords: "Ключови думи",
 };
 export function productFieldErrors(issues: readonly { path: readonly PropertyKey[]; message: string }[]) {
