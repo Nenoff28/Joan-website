@@ -60,6 +60,7 @@ export default function Product() {
   const colorVariants = product.colorVariants?.filter((variant) => variant.slug && variant.label) ?? [];
   const currentColor = colorVariants.find((variant) => variant.isCurrent) ?? colorVariants[0];
   const manualColorName = product.colorName?.trim() || "";
+  const sizeVariants = product.sizeVariants?.filter((variant) => variant.slug && variant.label) ?? [];
   const variantDisplayLabel = (variant: typeof colorVariants[number]) => variant.sizeLabel ? `${variant.label} · ${variant.sizeLabel}` : variant.label;
   const outOfStockLabel = language === "en" ? "Out of stock" : "Изчерпан";
   const colorSwatch = (label: string, manualRgb?: string | null) => {
@@ -113,6 +114,18 @@ export default function Product() {
             {manualColorName && colorVariants.length <= 1 && <div className="product-color-variants product-single-color" aria-label={language === "en" ? "Product color" : "Цвят на продукта"}>
               <label>{language === "en" ? "Color" : "Цвят"}</label>
               <div className="product-single-color-value"><i className="product-color-swatch" style={{ backgroundColor: colorSwatch(manualColorName, product.colorRgb) }} /> <span>{manualColorName}</span></div>
+            </div>}
+            {sizeVariants.length > 1 && <div className="product-color-variants product-size-variants">
+              <span id="product-size-label" className="product-size-title">{language === "en" ? "Size" : "Размер"}</span>
+              <div className="product-size-options" role="radiogroup" aria-labelledby="product-size-label" onKeyDown={(event) => {
+                const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+                if (!step) return;
+                event.preventDefault();
+                const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+                options[(options.indexOf(document.activeElement as HTMLButtonElement) + step + options.length) % options.length]?.focus();
+              }}>
+                {sizeVariants.map((variant) => <button key={variant.slug} type="button" role="radio" aria-checked={variant.isCurrent} tabIndex={variant.isCurrent ? 0 : -1} aria-label={`${variant.label}${variant.isOutOfStock ? ` — ${outOfStockLabel.toLocaleLowerCase(language === "en" ? "en" : "bg-BG")}` : ""}`} className={`product-size-option${variant.isCurrent ? " is-current" : ""}${variant.isOutOfStock ? " is-out-of-stock" : ""}`} onClick={() => { if (!variant.isCurrent) setLocation(`/product/${variant.slug}`); }}>{variant.label}</button>)}
+              </div>
             </div>}
             <div className="operational-spec-strip"><span><b>{t("availableInfo")}</b>{availabilityLabel}</span><span><b>{t("category")}</b>{category?.label}</span><span><b>{t("delivery")}</b>{t("deliveryAfterConfirmation")}</span></div>
             <div className="detail-price-box">{product.price ? <div><p>{priceLabel}</p><strong>{displayPrice(product.price)}</strong>{product.oldPrice && <span>{displayPrice(product.oldPrice)}</span>}</div> : <div><p>{t("priceAvailability")}</p><strong className="ask-price">{t("enquiry")}</strong><span>{t("teamWillConfirm")}</span></div>}</div>

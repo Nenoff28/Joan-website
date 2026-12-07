@@ -11,7 +11,8 @@ import { useFavorites } from "@/contexts/FavoritesContext";
 import { useCart } from "@/contexts/CartContext";
 import CookieConsent from "@/components/CookieConsent";
 import { useCatalogue, useCataloguePage, useCatalogueProducts } from "@/hooks/useCatalogue";
-import type { CatalogueCategory } from "@/hooks/useCatalogue";
+import type { CatalogueCategory, ManagedProduct } from "@/hooks/useCatalogue";
+import { stripSizeFromName } from "@shared/sizeVariants";
 import { trpc } from "@/lib/trpc";
 import { categoryPathTokens } from "@/lib/categoryHierarchy";
 import { organizationStructuredData, productStructuredData, safeJsonLd } from "@/lib/structuredData";
@@ -388,7 +389,11 @@ export function SectionHeading({ eyebrow, title, text, action }: { eyebrow?: str
   return <div className="section-heading"><div>{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h2>{title}</h2>{text && <p>{text}</p>}</div>{action}</div>;
 }
 
-type StorefrontProduct = Product & { sku?: string | null };
+type StorefrontProduct = Product & { sku?: string | null; sizeSummary?: ManagedProduct["sizeSummary"] };
+
+function sizeRangeLabel(labels: string[]) {
+  return labels.length > 4 ? `${labels[0]}–${labels[labels.length - 1]}` : labels.join(", ");
+}
 
 export function toastAddedToCart(language: string, goToCart: () => void) {
   toast(language === "en" ? "Item added to cart." : "Артикулът е добавен в количката.", { action: { label: language === "en" ? "View cart" : "Към количката", onClick: goToCart } });
@@ -401,7 +406,11 @@ export function ProductCard({ product, compact = false }: { product: StorefrontP
   const [, setLocation] = useLocation();
   const [failedBrandLogo, setFailedBrandLogo] = useState(false);
   const favorite = isFavorite(product.slug);
+  const sizes = product.sizeSummary;
+  const availabilityCode = sizes?.anyInStock ? "in_stock" : product.availabilityCode;
+  // The group representative is ranked out-of-stock-last, so it is out of stock only when no listed size is available.
   const isOutOfStock = product.availabilityCode === "out_of_stock";
+  const title = sizes ? stripSizeFromName(product.name, sizes.label) : product.name;
   const productBrand = product.brand || "ЖОАН";
   const brandLogo = brandLogoFor(product);
   const needsLogoRefinement = !compact && catalogueLogoRefinementBrands.has(productBrand);
@@ -418,16 +427,16 @@ export function ProductCard({ product, compact = false }: { product: StorefrontP
       </div>
       <div className="product-card-body">
         <p className={`product-brand product-card-brand${lightWordmarkBrands.has(productBrand) ? " is-light-wordmark" : ""}`}>{brandLogo && !failedBrandLogo ? <img className="product-card-brand-logo" src={publicMediaUrl(brandLogo)} alt="" onError={() => setFailedBrandLogo(true)} /> : <span>{productBrand}</span>}<span className="sr-only">{language === "en" ? `Brand: ${productBrand}` : `Марка: ${productBrand}`}</span></p>
-        <Link href={`/product/${product.slug}`} className="product-title">{product.name}</Link>
-        {product.sku?.trim() && <small className="product-card-code">{language === "en" ? "Model" : "Модел"}: {product.sku}</small>}
-        {!compact && <p className="product-features">{product.features.slice(0, 2).join(" · ")}</p>}
+        <Link href={`/product/${product.slug}`} className="product-title">{title}</Link>
+        {sizes ? <small className="product-card-code product-card-sizes">{language === "en" ? "Sizes" : "Размери"}: {sizeRangeLabel(sizes.labels)}</small> : product.sku?.trim() && <small className="product-card-code">{language === "en" ? "Model" : "Модел"}: {product.sku}</small>}
+        {!compact && <p className="product-features">{product.features.filter((feature) => !sizes || !/^(размер|size)\s*[:—-]/i.test(feature)).slice(0, 2).join(" · ")}</p>}
         <div className="product-buy-row">
           <div className="product-price">
-            {product.price ? <><span className="old-price">{displayPrice(product.oldPrice)}</span><b>{displayPrice(product.price)}</b></> : <b className="ask-price">{t("enquiry")}</b>}
+            {sizes && sizes.minPrice !== null && sizes.minPrice !== sizes.maxPrice ? <><small>{language === "en" ? "from" : "от"}</small><b>{displayPrice(`${sizes.minPrice.toFixed(2)}€`)}</b></> : product.price ? <><span className="old-price">{displayPrice(product.oldPrice)}</span><b>{displayPrice(product.price)}</b></> : <b className="ask-price">{t("enquiry")}</b>}
           </div>
-          {product.price && !isOutOfStock ? <button type="button" className="cart-square" aria-label={`${t("cart")}: ${product.name}`} onClick={() => { addItem(product.slug); toastAddedToCart(language, () => setLocation("/checkout")); }}><ShoppingCart size={19} /></button> : <button type="button" className="cart-square" aria-label={`${t("enquiry")}: ${product.name}`} onClick={() => { setLocation("/contact"); toast(t("productEnquiry")); }}><MessageCircle size={19} /></button>}
+          {sizes && product.price && !isOutOfStock ? /* size-group-cart */ <Link href={`/product/${product.slug}`} className="cart-square" aria-label={`${language === "en" ? "Choose size" : "Избери размер"}: ${title}`}><ShoppingCart size={19} /></Link> /* /size-group-cart */ : product.price && !isOutOfStock ? <button type="button" className="cart-square" aria-label={`${t("cart")}: ${product.name}`} onClick={() => { addItem(product.slug); toastAddedToCart(language, () => setLocation("/checkout")); }}><ShoppingCart size={19} /></button> : <button type="button" className="cart-square" aria-label={`${t("enquiry")}: ${product.name}`} onClick={() => { setLocation("/contact"); toast(t("productEnquiry")); }}><MessageCircle size={19} /></button>}
         </div>
-        <div className={`availability availability-${product.availabilityCode ?? "on_request"}`}><span />{language === "en" ? product.availabilityCode === "in_stock" ? "In stock" : product.availabilityCode === "out_of_stock" ? "Out of stock" : "On request" : product.availability || t("checkAvailability")}</div>
+        <div className={`availability availability-${availabilityCode ?? "on_request"}`}><span />{language === "en" ? availabilityCode === "in_stock" ? "In stock" : availabilityCode === "out_of_stock" ? "Out of stock" : "On request" : availabilityCode !== product.availabilityCode ? "На склад" : product.availability || t("checkAvailability")}</div>
       </div>
     </article>
   );

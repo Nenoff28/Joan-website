@@ -11,6 +11,7 @@ import { buildProductCategoryOptions, canonicalSelectedSubcategoryPath, category
 import type { CategoryPayload as SharedCategoryPayload } from "../shared/categoryValidation";
 import { brandKeys } from "../shared/brandKeys";
 import { campaignPrice } from "../shared/campaignPrice";
+import { compareSizeLabels } from "../shared/sizeVariants";
 
 export type ProductAvailability = "in_stock" | "on_request" | "out_of_stock";
 import { canTransitionOrderStatus } from "../shared/orderStatus";
@@ -40,6 +41,8 @@ export type ProductPayload = {
   discountLabel?: string | null;
   colorName?: string | null;
   colorRgb?: string | null;
+  variantGroup?: string | null;
+  variantLabel?: string | null;
   availability: ProductAvailability;
   stockQuantity: number;
   features: string[];
@@ -495,6 +498,8 @@ function publicProduct(product: typeof catalogueProducts.$inferSelect, category:
     stockQuantity: product.stockQuantity,
     colorName: product.colorName ?? undefined,
     colorRgb: product.colorRgb ?? undefined,
+    variantGroup: product.variantGroup ?? undefined,
+    variantLabel: product.variantLabel ?? undefined,
     features,
     description: presentation.description,
     technicalSpecs,
@@ -674,6 +679,37 @@ export function getPublicCatalogueMetadata(language: CatalogueLanguage = "bg") {
   return cachedPublicRead(`metadata:${language}`, 30_000, () => getPublicCatalogueMetadataUncached(language));
 }
 
+export type SizeSummary = { count: number; labels: string[]; minPrice: number | null; maxPrice: number | null; anyInStock: boolean; label: string | null };
+
+/** Sizes of each listed group, counting only active, non-archived members; groups with fewer than two are dropped. */
+async function sizeSummariesByGroup(db: Awaited<ReturnType<typeof requireDb>>, groups: string[]) {
+  const result = new Map<string, Omit<SizeSummary, "label">>();
+  if (!groups.length) return result;
+  const members = await db.select({ id: catalogueProducts.id, variantGroup: catalogueProducts.variantGroup, variantLabel: catalogueProducts.variantLabel, priceEur: catalogueProducts.priceEur, availability: catalogueProducts.availability })
+    .from(catalogueProducts)
+    .where(and(inArray(catalogueProducts.variantGroup, Array.from(new Set(groups))), eq(catalogueProducts.isActive, true), eq(catalogueProducts.isArchived, false)));
+  const promotions = await activePromotionsByProductIds(db, members.map((member) => member.id));
+  const byGroup = new Map<string, typeof members>();
+  for (const member of members) if (member.variantGroup) byGroup.set(member.variantGroup, [...(byGroup.get(member.variantGroup) ?? []), member]);
+  for (const [group, items] of Array.from(byGroup)) {
+    const count = items.length;
+    if (count < 2) continue;
+    const prices = items.flatMap((item) => {
+      if (item.priceEur === null) return [];
+      const base = Number(item.priceEur);
+      return [campaignPrice(base, promotions.get(item.id)) ?? base];
+    });
+    result.set(group, {
+      count,
+      labels: Array.from(new Set(items.flatMap((item) => item.variantLabel ? [item.variantLabel] : []))).sort(compareSizeLabels),
+      minPrice: prices.length ? Math.min(...prices) : null,
+      maxPrice: prices.length ? Math.max(...prices) : null,
+      anyInStock: items.some((item) => item.availability === "in_stock"),
+    });
+  }
+  return result;
+}
+
 async function getPublicCataloguePageUncached(input: PublicCataloguePageInput) {
   await ensureCatalogueSeeded();
   const db = await requireDb();
@@ -686,12 +722,18 @@ async function getPublicCataloguePageUncached(input: PublicCataloguePageInput) {
   const conditions = publicCatalogueConditions(input, category && !input.path?.length ? category.id : undefined);
   const order = publicCatalogueOrder(input.sort, language);
   const withPath = pathCategoryIds.length > 0;
+  const scopeConditions = withPath ? [...conditions, eq(catalogueProducts.categoryId, category!.id), inArray(catalogueProductCategoryLinks.categoryId, pathCategoryIds)] : conditions;
+  // One card per size group: rank the matching products of each group with the listing's own order and keep the first.
+  const groupKey = sql`COALESCE(${catalogueProducts.variantGroup}, CONCAT('#', ${catalogueProducts.id}))`;
+  const pathJoin = withPath ? sql` INNER JOIN ${catalogueProductCategoryLinks} ON ${catalogueProductCategoryLinks.productId} = ${catalogueProducts.id}` : sql``;
+  const groupRepresentative = sql`${catalogueProducts.id} IN (SELECT ranked.id FROM (SELECT ${catalogueProducts.id} AS id, ROW_NUMBER() OVER (PARTITION BY ${groupKey} ORDER BY ${sql.join([...order], sql`, `)}) AS rn FROM ${catalogueProducts} INNER JOIN ${catalogueCategories} ON ${catalogueCategories.id} = ${catalogueProducts.categoryId} LEFT JOIN ${catalogueProductEnglish} ON ${catalogueProductEnglish.productId} = ${catalogueProducts.id}${pathJoin} WHERE ${and(...scopeConditions)}) AS ranked WHERE ranked.rn = 1)`;
+  const listConditions = [...scopeConditions, groupRepresentative];
   const selectProducts = withPath
-    ? db.selectDistinct({ product: catalogueProducts, category: catalogueCategories, english: catalogueProductEnglish, manufacturer: catalogueManufacturers }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).leftJoin(catalogueProductEnglish, eq(catalogueProductEnglish.productId, catalogueProducts.id)).leftJoin(catalogueManufacturers, eq(catalogueProducts.brand, catalogueManufacturers.name)).innerJoin(catalogueProductCategoryLinks, eq(catalogueProductCategoryLinks.productId, catalogueProducts.id)).where(and(...conditions, eq(catalogueProducts.categoryId, category!.id), inArray(catalogueProductCategoryLinks.categoryId, pathCategoryIds))).orderBy(...order).limit(pageSize).offset((page - 1) * pageSize)
-    : db.select({ product: catalogueProducts, category: catalogueCategories, english: catalogueProductEnglish, manufacturer: catalogueManufacturers }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).leftJoin(catalogueProductEnglish, eq(catalogueProductEnglish.productId, catalogueProducts.id)).leftJoin(catalogueManufacturers, eq(catalogueProducts.brand, catalogueManufacturers.name)).where(and(...conditions)).orderBy(...order).limit(pageSize).offset((page - 1) * pageSize);
+    ? db.selectDistinct({ product: catalogueProducts, category: catalogueCategories, english: catalogueProductEnglish, manufacturer: catalogueManufacturers }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).leftJoin(catalogueProductEnglish, eq(catalogueProductEnglish.productId, catalogueProducts.id)).leftJoin(catalogueManufacturers, eq(catalogueProducts.brand, catalogueManufacturers.name)).innerJoin(catalogueProductCategoryLinks, eq(catalogueProductCategoryLinks.productId, catalogueProducts.id)).where(and(...listConditions)).orderBy(...order).limit(pageSize).offset((page - 1) * pageSize)
+    : db.select({ product: catalogueProducts, category: catalogueCategories, english: catalogueProductEnglish, manufacturer: catalogueManufacturers }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).leftJoin(catalogueProductEnglish, eq(catalogueProductEnglish.productId, catalogueProducts.id)).leftJoin(catalogueManufacturers, eq(catalogueProducts.brand, catalogueManufacturers.name)).where(and(...listConditions)).orderBy(...order).limit(pageSize).offset((page - 1) * pageSize);
   const countPromise = withPath
-    ? db.select({ total: countDistinct(catalogueProducts.id) }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).leftJoin(catalogueProductEnglish, eq(catalogueProductEnglish.productId, catalogueProducts.id)).innerJoin(catalogueProductCategoryLinks, eq(catalogueProductCategoryLinks.productId, catalogueProducts.id)).where(and(...conditions, eq(catalogueProducts.categoryId, category!.id), inArray(catalogueProductCategoryLinks.categoryId, pathCategoryIds)))
-    : db.select({ total: count() }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).leftJoin(catalogueProductEnglish, eq(catalogueProductEnglish.productId, catalogueProducts.id)).where(and(...conditions));
+    ? db.select({ total: countDistinct(catalogueProducts.id) }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).leftJoin(catalogueProductEnglish, eq(catalogueProductEnglish.productId, catalogueProducts.id)).innerJoin(catalogueProductCategoryLinks, eq(catalogueProductCategoryLinks.productId, catalogueProducts.id)).where(and(...listConditions))
+    : db.select({ total: count() }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).leftJoin(catalogueProductEnglish, eq(catalogueProductEnglish.productId, catalogueProducts.id)).where(and(...listConditions));
   const [rows, countRows, brandRows] = await Promise.all([
     selectProducts,
     countPromise,
@@ -699,7 +741,12 @@ async function getPublicCataloguePageUncached(input: PublicCataloguePageInput) {
   ]);
   const activePromotions = await activePromotionsByProductIds(db, rows.map((row) => row.product.id));
   const logos = await manufacturerLogoIndex(db);
-  return { products: rows.map((row) => publicProduct(row.product, row.category, row.english, language, (row.manufacturer?.officialLogoUrl || logoByBrand(logos, row.product.brand)), activePromotions.get(row.product.id))), total: Number(countRows[0]?.total ?? 0), page, pageSize, brands: brandRows.flatMap((row) => row.brand ? [row.brand] : []) };
+  const sizeSummaries = await sizeSummariesByGroup(db, rows.flatMap((row) => row.product.variantGroup ? [row.product.variantGroup] : []));
+  return { products: rows.map((row) => {
+    const product = publicProduct(row.product, row.category, row.english, language, (row.manufacturer?.officialLogoUrl || logoByBrand(logos, row.product.brand)), activePromotions.get(row.product.id));
+    const summary = row.product.variantGroup ? sizeSummaries.get(row.product.variantGroup) : undefined;
+    return summary ? { ...product, sizeSummary: { ...summary, label: row.product.variantLabel } } : product;
+  }), total: Number(countRows[0]?.total ?? 0), page, pageSize, brands: brandRows.flatMap((row) => row.brand ? [row.brand] : []) };
 }
 
 export function getPublicCataloguePage(input: PublicCataloguePageInput) {
@@ -742,12 +789,19 @@ async function getPublicProductBySlugUncached(slug: string, language: CatalogueL
   const [row] = await db.select({ product: catalogueProducts, category: catalogueCategories, english: catalogueProductEnglish, manufacturer: catalogueManufacturers }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).leftJoin(catalogueProductEnglish, eq(catalogueProductEnglish.productId, catalogueProducts.id)).leftJoin(catalogueManufacturers, eq(catalogueProducts.brand, catalogueManufacturers.name)).where(and(or(eq(catalogueProducts.slug, slug), eq(catalogueProducts.legacyPublicSlug, slug))!, eq(catalogueProducts.isActive, true), eq(catalogueCategories.isActive, true), eq(catalogueCategories.isArchived, false))).limit(1);
   if (!row) return null;
   const variantGroup = derivePaintVariantGroup({ name: row.product.name, brand: row.product.brand, categoryName: row.category.name, colorName: row.product.colorName });
-  const [relatedRows, variantRows] = await Promise.all([
-    db.select({ product: catalogueProducts, category: catalogueCategories, english: catalogueProductEnglish, manufacturer: catalogueManufacturers }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).leftJoin(catalogueProductEnglish, eq(catalogueProductEnglish.productId, catalogueProducts.id)).leftJoin(catalogueManufacturers, eq(catalogueProducts.brand, catalogueManufacturers.name)).where(and(ne(catalogueProducts.id, row.product.id), eq(catalogueProducts.isActive, true), eq(catalogueCategories.isActive, true), eq(catalogueCategories.isArchived, false))).orderBy(sql`CASE WHEN ${catalogueProducts.categoryId} = ${row.product.categoryId} THEN 0 ELSE 1 END`, desc(catalogueProducts.updatedAt), asc(catalogueProducts.name)).limit(16),
+  const sizeGroup = row.product.variantGroup;
+  const [relatedRows, variantRows, sizeRows] = await Promise.all([
+    db.select({ product: catalogueProducts, category: catalogueCategories, english: catalogueProductEnglish, manufacturer: catalogueManufacturers }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).leftJoin(catalogueProductEnglish, eq(catalogueProductEnglish.productId, catalogueProducts.id)).leftJoin(catalogueManufacturers, eq(catalogueProducts.brand, catalogueManufacturers.name)).where(and(ne(catalogueProducts.id, row.product.id), eq(catalogueProducts.isActive, true), eq(catalogueCategories.isActive, true), eq(catalogueCategories.isArchived, false), sizeGroup ? or(isNull(catalogueProducts.variantGroup), ne(catalogueProducts.variantGroup, sizeGroup)) : undefined)).orderBy(sql`CASE WHEN ${catalogueProducts.categoryId} = ${row.product.categoryId} THEN 0 ELSE 1 END`, desc(catalogueProducts.updatedAt), asc(catalogueProducts.name)).limit(16),
     variantGroup
       ? db.select({ product: catalogueProducts }).from(catalogueProducts).where(and(eq(catalogueProducts.categoryId, row.product.categoryId), row.product.brand ? eq(catalogueProducts.brand, row.product.brand) : isNull(catalogueProducts.brand), eq(catalogueProducts.isActive, true), eq(catalogueProducts.isArchived, false))).orderBy(asc(catalogueProducts.name)).limit(200)
       : Promise.resolve([] as Array<{ product: typeof catalogueProducts.$inferSelect }>),
+    sizeGroup
+      ? db.select({ id: catalogueProducts.id, slug: catalogueProducts.slug, label: catalogueProducts.variantLabel, availability: catalogueProducts.availability }).from(catalogueProducts).where(and(eq(catalogueProducts.variantGroup, sizeGroup), eq(catalogueProducts.isActive, true), eq(catalogueProducts.isArchived, false)))
+      : Promise.resolve([]),
   ]);
+  const sizeVariants = sizeRows.length < 2 ? [] : sizeRows
+    .map((size) => ({ slug: size.slug, label: size.label ?? "", isCurrent: size.id === row.product.id, isOutOfStock: size.availability === "out_of_stock" }))
+    .sort((left, right) => compareSizeLabels(left.label, right.label));
   const variantCandidates = variantRows.filter((candidate) => derivePaintVariantGroup({ name: candidate.product.name, brand: candidate.product.brand, categoryName: row.category.name, colorName: candidate.product.colorName }) === variantGroup);
   const variantIds = variantCandidates.map((candidate) => candidate.product.id);
   const allPromotionIds = [row.product.id, ...relatedRows.map((candidate) => candidate.product.id), ...variantIds];
@@ -768,7 +822,7 @@ async function getPublicProductBySlugUncached(slug: string, language: CatalogueL
     };
   });
   const logos = await manufacturerLogoIndex(db);
-  return { product: publicProduct(row.product, row.category, row.english, language, (row.manufacturer?.officialLogoUrl || logoByBrand(logos, row.product.brand)), activePromotions.get(row.product.id), colorVariants), related: relatedRows.map((candidate) => publicProduct(candidate.product, candidate.category, candidate.english, language, (candidate.manufacturer?.officialLogoUrl || logoByBrand(logos, candidate.product.brand)), activePromotions.get(candidate.product.id))) };
+  return { product: { ...publicProduct(row.product, row.category, row.english, language, (row.manufacturer?.officialLogoUrl || logoByBrand(logos, row.product.brand)), activePromotions.get(row.product.id), colorVariants), sizeVariants }, related: relatedRows.map((candidate) => publicProduct(candidate.product, candidate.category, candidate.english, language, (candidate.manufacturer?.officialLogoUrl || logoByBrand(logos, candidate.product.brand)), activePromotions.get(candidate.product.id))) };
 }
 
 export function getPublicProductBySlug(slug: string, language: CatalogueLanguage = "bg") {
@@ -1120,7 +1174,7 @@ export async function createAdminProduct(payload: ProductPayload, adminUserId: n
     const { path } = await validateProductCategorySelection(tx, payload.categoryId, payload.subcategoryIds);
     await assertAdminProductSlugAvailableWithDb(tx, payload.slug);
     const result = await tx.insert(catalogueProducts).values({
-      categoryId: payload.categoryId, slug: payload.slug, sku: payload.sku ?? null, brand: payload.brand ?? null, name: payload.name, description: payload.description, imageUrl: payload.imageUrl, galleryJson: JSON.stringify(payload.gallery), imageAlt: payload.imageAlt, priceEur: asDecimal(payload.priceEur), oldPriceEur: asDecimal(payload.oldPriceEur), discountLabel: payload.discountLabel ?? null, colorName: payload.colorName ?? null, colorRgb: payload.colorRgb ?? null, availability: payload.availability, stockQuantity: payload.stockQuantity, featuresJson: JSON.stringify(payload.features), legacySeoKeywordBg: payload.seoKeywords ?? null, legacyMetaTitleBg: payload.seoTitle ?? null, legacyMetaDescriptionBg: payload.seoDescription ?? null, legacyMetaRobots: payload.seoRobots ?? "index,follow", isActive: payload.isActive,
+      categoryId: payload.categoryId, slug: payload.slug, sku: payload.sku ?? null, brand: payload.brand ?? null, name: payload.name, description: payload.description, imageUrl: payload.imageUrl, galleryJson: JSON.stringify(payload.gallery), imageAlt: payload.imageAlt, priceEur: asDecimal(payload.priceEur), oldPriceEur: asDecimal(payload.oldPriceEur), discountLabel: payload.discountLabel ?? null, colorName: payload.colorName ?? null, colorRgb: payload.colorRgb ?? null, variantGroup: payload.variantGroup ?? null, variantLabel: payload.variantLabel ?? null, availability: payload.availability, stockQuantity: payload.stockQuantity, featuresJson: JSON.stringify(payload.features), legacySeoKeywordBg: payload.seoKeywords ?? null, legacyMetaTitleBg: payload.seoTitle ?? null, legacyMetaDescriptionBg: payload.seoDescription ?? null, legacyMetaRobots: payload.seoRobots ?? "index,follow", isActive: payload.isActive,
     });
     const id = Number(result[0].insertId);
     await tx.insert(catalogueProductAiContent).values({ productId: id, aiStatus: "pending" });
@@ -1142,7 +1196,7 @@ export async function updateAdminProduct(id: number, payload: ProductPayload, ad
     const { path } = await validateProductCategorySelection(tx, payload.categoryId, payload.subcategoryIds);
     await assertAdminProductSlugAvailableWithDb(tx, payload.slug, id);
     await tx.update(catalogueProducts).set({
-      categoryId: payload.categoryId, slug: payload.slug, sku: payload.sku ?? null, brand: payload.brand ?? null, name: payload.name, description: payload.description, imageUrl: payload.imageUrl, galleryJson: JSON.stringify(payload.gallery), imageAlt: payload.imageAlt, priceEur: asDecimal(payload.priceEur), oldPriceEur: asDecimal(payload.oldPriceEur), discountLabel: payload.discountLabel ?? null, colorName: payload.colorName ?? null, colorRgb: payload.colorRgb ?? null, availability: payload.availability, stockQuantity: payload.stockQuantity, featuresJson: JSON.stringify(payload.features), legacySeoKeywordBg: payload.seoKeywords ?? null, legacyMetaTitleBg: payload.seoTitle ?? null, legacyMetaDescriptionBg: payload.seoDescription ?? null, legacyMetaRobots: payload.seoRobots ?? "index,follow", isActive: payload.isActive,
+      categoryId: payload.categoryId, slug: payload.slug, sku: payload.sku ?? null, brand: payload.brand ?? null, name: payload.name, description: payload.description, imageUrl: payload.imageUrl, galleryJson: JSON.stringify(payload.gallery), imageAlt: payload.imageAlt, priceEur: asDecimal(payload.priceEur), oldPriceEur: asDecimal(payload.oldPriceEur), discountLabel: payload.discountLabel ?? null, colorName: payload.colorName ?? null, colorRgb: payload.colorRgb ?? null, variantGroup: payload.variantGroup ?? null, variantLabel: payload.variantLabel ?? null, availability: payload.availability, stockQuantity: payload.stockQuantity, featuresJson: JSON.stringify(payload.features), legacySeoKeywordBg: payload.seoKeywords ?? null, legacyMetaTitleBg: payload.seoTitle ?? null, legacyMetaDescriptionBg: payload.seoDescription ?? null, legacyMetaRobots: payload.seoRobots ?? "index,follow", isActive: payload.isActive,
     }).where(eq(catalogueProducts.id, id));
     if (payload.subcategoryIds !== undefined || existing.categoryId !== payload.categoryId) await replaceProductSubcategoryLinks(tx, id, path);
     await insertProductAdminActivity(tx, adminUserId, "product.updated", id, { slug: payload.slug, name: payload.name, categoryId: payload.categoryId, ...(payload.subcategoryIds !== undefined || existing.categoryId !== payload.categoryId ? { subcategoryIds: path.map((row) => row.id) } : {}) });

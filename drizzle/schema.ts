@@ -190,6 +190,8 @@ export const catalogueProducts = mysqlTable("catalogue_products", {
   discountLabel: varchar("discountLabel", { length: 48 }),
   colorName: varchar("colorName", { length: 120 }),
   colorRgb: varchar("colorRgb", { length: 7 }),
+  variantGroup: varchar("variantGroup", { length: 160 }),
+  variantLabel: varchar("variantLabel", { length: 48 }),
   availability: mysqlEnum("availability", ["in_stock", "on_request", "out_of_stock"]).default("on_request").notNull(),
   stockQuantity: int("stockQuantity").default(0).notNull(),
   featuresJson: text("featuresJson").notNull(),
@@ -205,7 +207,7 @@ export const catalogueProducts = mysqlTable("catalogue_products", {
   isArchived: boolean("isArchived").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-}, (table) => [index("products_category_active_idx").on(table.categoryId, table.isActive), index("products_active_updated_idx").on(table.isActive, table.updatedAt)]);
+}, (table) => [index("products_category_active_idx").on(table.categoryId, table.isActive), index("products_active_updated_idx").on(table.isActive, table.updatedAt), index("products_variant_group_idx").on(table.variantGroup)]);
 
 /** AI-generated product content is isolated from the published catalogue fields until an administrator approves it. */
 export const catalogueProductAiContent = mysqlTable("catalogue_product_ai_content", {
