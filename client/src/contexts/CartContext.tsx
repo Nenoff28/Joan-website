@@ -1,6 +1,7 @@
 /** Cart state is local, persistent, and intentionally separate from the future OpenCart/Zeron order backend. */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
+import { MAX_ITEM_QUANTITY } from "@shared/cart";
 export type CartLine = { slug: string; quantity: number };
 export type SlugMigration = { from: string; to: string };
 
@@ -10,7 +11,7 @@ export function normalizeCartLines(items: CartLine[], migrations: SlugMigration[
   const normalized = new Map<string, number>();
   for (const item of items) {
     const slug = replacements.get(item.slug) ?? item.slug;
-    normalized.set(slug, Math.min((normalized.get(slug) ?? 0) + item.quantity, 99));
+    normalized.set(slug, Math.min((normalized.get(slug) ?? 0) + item.quantity, MAX_ITEM_QUANTITY));
   }
   const next = Array.from(normalized, ([slug, quantity]) => ({ slug, quantity }));
   return next.length === items.length && next.every((item, index) => item.slug === items[index]?.slug && item.quantity === items[index]?.quantity) ? items : next;
@@ -34,7 +35,7 @@ function readCart(): CartLine[] {
   try {
     const stored = JSON.parse(localStorage.getItem(CART_STORAGE_KEY) ?? "[]");
     if (!Array.isArray(stored)) return [];
-    return stored.flatMap((item) => typeof item?.slug === "string" && Number.isFinite(item?.quantity) && item.quantity > 0 ? [{ slug: item.slug, quantity: Math.min(Math.floor(item.quantity), 99) }] : []);
+    return stored.flatMap((item) => typeof item?.slug === "string" && Number.isFinite(item?.quantity) && item.quantity > 0 ? [{ slug: item.slug, quantity: Math.min(Math.floor(item.quantity), MAX_ITEM_QUANTITY) }] : []);
   } catch {
     return [];
   }
@@ -48,15 +49,15 @@ export function CartProvider({ children }: { children: ReactNode }) {
   useEffect(() => { if (hydrated) localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(items)); }, [hydrated, items]);
 
   const addItem = useCallback((slug: string, quantity = 1) => {
-    const safeQuantity = Math.max(1, Math.min(Math.floor(quantity) || 1, 99));
+    const safeQuantity = Math.max(1, Math.min(Math.floor(quantity) || 1, MAX_ITEM_QUANTITY));
     setItems((current) => {
       const existing = current.find((item) => item.slug === slug);
-      return existing ? current.map((item) => item.slug === slug ? { ...item, quantity: Math.min(item.quantity + safeQuantity, 99) } : item) : [...current, { slug, quantity: safeQuantity }];
+      return existing ? current.map((item) => item.slug === slug ? { ...item, quantity: Math.min(item.quantity + safeQuantity, MAX_ITEM_QUANTITY) } : item) : [...current, { slug, quantity: safeQuantity }];
     });
   }, []);
 
   const setQuantity = useCallback((slug: string, quantity: number) => {
-    setItems((current) => quantity < 1 ? current.filter((item) => item.slug !== slug) : current.map((item) => item.slug === slug ? { ...item, quantity: Math.min(Math.floor(quantity), 99) } : item));
+    setItems((current) => quantity < 1 ? current.filter((item) => item.slug !== slug) : current.map((item) => item.slug === slug ? { ...item, quantity: Math.min(Math.floor(quantity), MAX_ITEM_QUANTITY) } : item));
   }, []);
 
   const removeItem = useCallback((slug: string) => setItems((current) => current.filter((item) => item.slug !== slug)), []);

@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { MAX_ITEM_QUANTITY } from "@shared/cart";
 import { additionalCustomerProcedures, assertCustomerSameOrigin } from "./customerAuthRouter";
 import { z } from "zod";
 import { COOKIE_NAME } from "@shared/const";
@@ -129,9 +130,9 @@ export const appRouter = router({
     productsBySlugs: publicProcedure.input(z.object({ slugs: z.array(z.string().trim().min(3).max(160).regex(/^[a-z0-9-]+$/)).min(1).max(99), language: catalogueLanguageSchema.optional() })).query(({ input }) => getPublicProductsBySlugs(input.slugs, input.language)),
     brochure: publicProcedure.query(() => getPublicBrochure()),
     createOrderRequest: publicProcedure.input(z.object({
-      items: z.array(z.object({ productSlug: z.string().trim().min(3).max(160), quantity: z.number().int().min(1).max(99) })).min(1).max(99).optional(),
+      items: z.array(z.object({ productSlug: z.string().trim().min(3).max(160), quantity: z.number().int().min(1).max(MAX_ITEM_QUANTITY) })).min(1).max(99).optional(),
       productSlug: z.string().trim().min(3).max(160).optional(),
-      quantity: z.number().int().min(1).max(99).optional(),
+      quantity: z.number().int().min(1).max(MAX_ITEM_QUANTITY).optional(),
       fullName: z.string().trim().min(3).max(255),
       email: z.string().trim().email().max(320),
       phone: z.string().trim().min(7).max(64),

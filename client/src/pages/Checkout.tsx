@@ -1,4 +1,6 @@
 import { publicMediaUrl } from "@/lib/media";
+import { QuantityInput } from "@/components/QuantityInput";
+import { MAX_ITEM_QUANTITY } from "@shared/cart";
 import { displayPrice } from "@/lib/price";
 import { store } from "@/lib/storeData";
 import { courierOfficeAddress } from "@/lib/courierAddress";
@@ -68,7 +70,7 @@ function getCheckoutProduct(products: ManagedProduct[], search: string) {
     product,
     quantity:
       Number.isFinite(requestedQuantity) && requestedQuantity > 0
-        ? Math.min(requestedQuantity, 99)
+        ? Math.min(requestedQuantity, MAX_ITEM_QUANTITY)
         : 1,
   };
 }
@@ -960,7 +962,7 @@ export default function Checkout() {
                               >
                                 <Minus size={14} />
                               </button>
-                              <span>{row.quantity}</span>
+                              <QuantityInput value={row.quantity} onChange={(q) => setQuantity(row.product.slug, q)} label={`${language === "bg" ? "Количество" : "Quantity"} ${row.product.name}`} />
                               <button
                                 type="button"
                                 onClick={() =>

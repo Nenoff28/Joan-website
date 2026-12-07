@@ -2436,3 +2436,5 @@ main .section-heading, .brochure-heading { border-left: 0; padding-left: 0; }
 /* Contact: directions link */
 .contact-map-link { display: inline-flex !important; align-items: center; justify-content: center; gap: .4rem; min-height: 44px; border-radius: 10px !important; line-height: 1.2; }
 .mobile-drawer-links a { display: flex; align-items: center; gap: .6rem; min-height: 48px; }
+.quantity-input { background: transparent; border: 0; font: inherit; text-align: center; width: 3.2rem; }
+.quantity-input:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
