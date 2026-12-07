@@ -15,7 +15,7 @@ import "./productLogoContrast.css";
 import "./productTechnicalSpecs.css";
 import "./productColorVariants.css";
 
-const lightWordmarkBrands = new Set(["Ceresit", "FAYANS", "GRONE", "Legrand", "SPIRIT", "Vormann", "Zvezda"]);
+const lightWordmarkBrands = new Set(["Ceresit", "Cerva", "FAYANS", "GRONE", "Legrand", "SPIRIT", "Vormann", "Zvezda"]);
 
 export default function Product() {
   const { language, t } = useLanguage();
