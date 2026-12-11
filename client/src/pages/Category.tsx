@@ -6,7 +6,7 @@ import { useCatalogue, useCataloguePage } from "@/hooks/useCatalogue";
 import type { CatalogueCategory } from "@/hooks/useCatalogue";
 import { categoryLabelsFromTokens, categoryPathTokens } from "@/lib/categoryHierarchy";
 import { paginationItems } from "@/lib/pagination";
-import { isPromotionFilter, withPromotionFilter } from "@shared/catalogueFilters";
+import { isPromotionFilter, readCatalogueFilters, withCatalogueFilters, withPromotionFilter, type CatalogueSort, type CatalogueUrlFilters } from "@shared/catalogueFilters";
 import { ArrowRight, ChevronDown, Grid2X2, ListFilter, RotateCcw, Search, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
@@ -49,33 +49,38 @@ function CataloguePage({ showAll = false }: { showAll?: boolean }) {
     const value = Number(new URLSearchParams(search).get("page"));
     return Number.isFinite(value) && value > 0 ? Math.floor(value) : 1;
   }, [search]);
-  const urlQuery = useMemo(() => new URLSearchParams(search).get("query") ?? "", [search]);
   const promotion = isPromotionFilter(search);
   const { categories } = useCatalogue();
   const category = categories.find((item) => item.slug === params?.slug) ?? categories[0];
   const selectedPathTokens = useMemo(() => showAll ? [] : new URLSearchParams(search).get("path")?.split("~").filter(Boolean) ?? [], [search, showAll]);
   const selectedPath = useMemo(() => showAll ? [] : categoryLabelsFromTokens(category?.subcategories ?? [], selectedPathTokens), [category?.subcategories, selectedPathTokens, showAll]);
   const selectedPathLabel = selectedPath.join(" › ");
-  const [sort, setSort] = useState("relevance");
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [selectedBrands, setSelectedBrands] = useState<string[]>([]);
   const [manufacturerQuery, setManufacturerQuery] = useState("");
-  const [query, setQuery] = useState(urlQuery);
-  const [inStock, setInStock] = useState(false);
-  const [enquiry, setEnquiry] = useState(false);
-  const [minPrice, setMinPrice] = useState("");
-  const [maxPrice, setMaxPrice] = useState("");
+  // Filters live in the URL (written with replace) so Back from a product page restores them.
+  const { brands: selectedBrands, inStock, enquiry, minPrice, maxPrice, sort, query } = useMemo(() => readCatalogueFilters(search), [search]);
+  const listingPath = showAll ? "/products" : `/category/${category?.slug}`;
+  const writeSearch = (nextSearch: string) => setLocation(nextSearch ? `${listingPath}?${nextSearch}` : listingPath, { replace: true });
+  const updateFilters = (patch: Partial<CatalogueUrlFilters>) => { setPage(1); writeSearch(withCatalogueFilters(search, patch)); };
+  const setSelectedBrands = (brands: string[]) => updateFilters({ brands });
+  const setQuery = (value: string) => updateFilters({ query: value });
+  const setInStock = (value: boolean) => updateFilters({ inStock: value });
+  const setEnquiry = (value: boolean) => updateFilters({ enquiry: value });
+  const setMinPrice = (value: string) => updateFilters({ minPrice: value });
+  const setMaxPrice = (value: string) => updateFilters({ maxPrice: value });
+  const setSort = (value: string) => updateFilters({ sort: value as CatalogueSort });
+  const emptyFilters: CatalogueUrlFilters = { brands: [], inStock: false, enquiry: false, minPrice: "", maxPrice: "", sort: "relevance", query: "" };
   const [page, setPage] = useState(requestedPage);
   const [pageInput, setPageInput] = useState("");
-  const resetFilters = () => { setSelectedBrands([]); setManufacturerQuery(""); setQuery(""); setInStock(false); setEnquiry(false); setMinPrice(""); setMaxPrice(""); setSort("relevance"); setPage(1); };
   const setPromotionFilter = (enabled: boolean) => {
     setPage(1);
     setLocation(withPromotionFilter(showAll ? "/products" : `/category/${category.slug}`, search, enabled));
   };
-  const clearFilters = () => { resetFilters(); if (promotion) setPromotionFilter(false); };
+  // One URL write: clearing filters and then promotion separately would re-add the filters from the stale search.
+  const clearFilters = () => { setManufacturerQuery(""); setPage(1); setLocation(withPromotionFilter(listingPath, withCatalogueFilters(search, emptyFilters), false), { replace: true }); };
 
-  useEffect(() => { resetFilters(); setFiltersOpen(false); setPage(requestedPage); }, [category?.slug, selectedPathLabel, requestedPage, showAll]);
-  useEffect(() => { setQuery(urlQuery); }, [urlQuery]);
+  useEffect(() => { setFiltersOpen(false); setPage(requestedPage); }, [category?.slug, selectedPathLabel, requestedPage, showAll]);
+  useEffect(() => { setManufacturerQuery(""); }, [category?.slug, showAll]);
   // Reset to page 1 only when the promotion filter actually changes; on first render this used to override ?page=N.
   const lastPromotion = useRef(promotion);
   useEffect(() => { if (lastPromotion.current !== promotion) { lastPromotion.current = promotion; setPage(1); } }, [promotion]);
@@ -103,7 +108,7 @@ function CataloguePage({ showAll = false }: { showAll?: boolean }) {
   const brands = cataloguePage.brands;
   const normalizedManufacturerQuery = manufacturerQuery.trim().toLocaleLowerCase("bg-BG");
   const matchingBrands = brands.filter((brand) => !normalizedManufacturerQuery || brand.toLocaleLowerCase("bg-BG").includes(normalizedManufacturerQuery));
-  const toggleBrand = (brand: string) => { setSelectedBrands((current) => current.includes(brand) ? current.filter((item) => item !== brand) : [...current, brand]); setPage(1); };
+  const toggleBrand = (brand: string) => setSelectedBrands(selectedBrands.includes(brand) ? selectedBrands.filter((item) => item !== brand) : [...selectedBrands, brand]);
   const totalPages = Math.max(1, Math.ceil(cataloguePage.total / pageSize));
   const currentPage = Math.min(page, totalPages);
   const visiblePages = useMemo(() => paginationItems(totalPages, currentPage), [currentPage, totalPages]);

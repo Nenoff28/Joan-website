@@ -15,7 +15,7 @@ describe("canonical internal code across search and cart", () => {
   it("opens filtered catalogue results when Enter is pressed in the header search", () => {
     expect(storefront).toContain("setLocation(`/products?query=${encodeURIComponent(term)}`)");
     expect(storefront).not.toContain('toast(t("noMatches"))');
-    expect(readFileSync(resolve(root, "client/src/pages/Category.tsx"), "utf8")).toContain("const urlQuery = useMemo");
+    expect(readFileSync(resolve(root, "client/src/pages/Category.tsx"), "utf8")).toContain("readCatalogueFilters(search)");
   });
 
   it("shows the current SKU in the full cart and preserves it for confirmation", () => {

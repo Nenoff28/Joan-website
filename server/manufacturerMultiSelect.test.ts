@@ -15,7 +15,7 @@ describe("manufacturer multi-select filtering", () => {
   });
 
   it("uses checkboxes, selected count and a scrollable manufacturer list in the catalogue UI", () => {
-    expect(categoryPage).toContain('const [selectedBrands, setSelectedBrands] = useState<string[]>([])');
+    expect(categoryPage).toContain('const { brands: selectedBrands, inStock, enquiry, minPrice, maxPrice, sort, query } = useMemo(() => readCatalogueFilters(search), [search]);');
     expect(categoryPage).toContain('type="checkbox" value={brand}');
     expect(categoryPage).toContain('selectedBrands.length ? <b>{selectedBrands.length}</b>');
     expect(styles).toContain('max-height: 18.5rem;');

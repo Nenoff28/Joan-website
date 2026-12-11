@@ -107,7 +107,7 @@ export default function Product() {
                   <ChevronRight className={`product-color-picker-chevron${colorPickerOpen ? " is-open" : ""}`} size={18} />
                 </button>
                 {colorPickerOpen && <div className="product-color-picker-menu" role="listbox" aria-label={language === "en" ? "Available colors" : "Налични цветове"}>
-                  {colorVariants.map((variant) => <button key={variant.slug} type="button" role="option" aria-selected={variant.isCurrent} aria-label={`${variantDisplayLabel(variant)}${variant.isOutOfStock ? ` — ${outOfStockLabel}` : ""}`} className={`product-color-picker-option${variant.isCurrent ? " is-current" : ""}${variant.isOutOfStock ? " is-out-of-stock" : ""}`} onClick={() => { setColorPickerOpen(false); if (!variant.isCurrent) setLocation(`/product/${variant.slug}`); }}>
+                  {colorVariants.map((variant) => <button key={variant.slug} type="button" role="option" aria-selected={variant.isCurrent} aria-label={`${variantDisplayLabel(variant)}${variant.isOutOfStock ? ` — ${outOfStockLabel}` : ""}`} className={`product-color-picker-option${variant.isCurrent ? " is-current" : ""}${variant.isOutOfStock ? " is-out-of-stock" : ""}`} onClick={() => { setColorPickerOpen(false); if (!variant.isCurrent) setLocation(`/product/${variant.slug}`, { replace: true }); }}>
                     <i className="product-color-swatch" style={{ backgroundColor: colorSwatch(variant.label, variant.colorRgb) }} /> <span>{variantDisplayLabel(variant)}</span>{variant.isOutOfStock && <small className="product-color-stock">{outOfStockLabel}</small>}
                   </button>)}
                 </div>}
@@ -126,7 +126,7 @@ export default function Product() {
                 const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
                 options[(options.indexOf(document.activeElement as HTMLButtonElement) + step + options.length) % options.length]?.focus();
               }}>
-                {sizeVariants.map((variant) => <button key={variant.slug} type="button" role="radio" aria-checked={variant.isCurrent} tabIndex={variant.isCurrent ? 0 : -1} aria-label={`${variant.label}${variant.isOutOfStock ? ` — ${outOfStockLabel.toLocaleLowerCase(language === "en" ? "en" : "bg-BG")}` : ""}`} className={`product-size-option${variant.isCurrent ? " is-current" : ""}${variant.isOutOfStock ? " is-out-of-stock" : ""}`} onClick={() => { if (!variant.isCurrent) setLocation(`/product/${variant.slug}`); }}>{variant.label}</button>)}
+                {sizeVariants.map((variant) => <button key={variant.slug} type="button" role="radio" aria-checked={variant.isCurrent} tabIndex={variant.isCurrent ? 0 : -1} aria-label={`${variant.label}${variant.isOutOfStock ? ` — ${outOfStockLabel.toLocaleLowerCase(language === "en" ? "en" : "bg-BG")}` : ""}`} className={`product-size-option${variant.isCurrent ? " is-current" : ""}${variant.isOutOfStock ? " is-out-of-stock" : ""}`} onClick={() => { if (!variant.isCurrent) setLocation(`/product/${variant.slug}`, { replace: true }); }}>{variant.label}</button>)}
               </div>
             </div>}
             <div className="operational-spec-strip"><span><b>{t("availableInfo")}</b>{availabilityLabel}</span><span><b>{t("category")}</b>{category?.label}</span><span><b>{t("delivery")}</b>{t("deliveryAfterConfirmation")}</span></div>

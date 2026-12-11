@@ -108,7 +108,7 @@ describe("size picker on the product page", () => {
     expect(block).toContain('role="radiogroup"');
     expect(block).toContain('role="radio"');
     expect(block).toContain("aria-checked={variant.isCurrent}");
-    expect(block).toContain("setLocation(`/product/${variant.slug}`)");
+    expect(block).toContain("setLocation(`/product/${variant.slug}`, { replace: true })");
     expect(block).toContain("ArrowRight");
   });
 });

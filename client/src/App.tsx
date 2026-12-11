@@ -53,23 +53,67 @@ function AdminContactEnquiryDetailClientRoute() {
   return <AdminContactEnquiryDetail />;
 }
 
+const scrollKey = () => `joan-scroll:${window.location.pathname}${window.location.search}`;
+let cameFromHistory = false;
+let restoringScroll = false;
+// Registered at import time, before wouter subscribes: wouter re-renders in a microtask right after its own
+// popstate listener, so a listener added later would run after the route effect has already scrolled to the top.
+if (typeof window !== "undefined") window.addEventListener("popstate", () => { cameFromHistory = true; });
+
 function ScrollToTop() {
   const [location] = useLocation();
+
+  // Remember the position per URL so Back from a product returns to the same place in the list.
+  useEffect(() => {
+    if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+    let frame = 0;
+    const save = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        if (restoringScroll) return;
+        try { sessionStorage.setItem(scrollKey(), String(Math.round(window.scrollY))); } catch { /* storage full or blocked */ }
+      });
+    };
+    window.addEventListener("scroll", save, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", save);
+      window.cancelAnimationFrame(frame);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
     const previousScrollBehavior = root.style.scrollBehavior;
     root.style.scrollBehavior = "auto";
-    window.scrollTo(0, 0);
-    const frame = window.requestAnimationFrame(() => window.scrollTo(0, 0));
-    const faqAnchorFrame = window.requestAnimationFrame(() => {
-      const anchorId = decodeURIComponent(window.location.hash.replace(/^#/, ""));
-      if (anchorId) document.getElementById(anchorId)?.scrollIntoView({ behavior: "auto", block: "start" });
-    });
+    let frame = 0;
+    let faqAnchorFrame = 0;
+    if (cameFromHistory) {
+      cameFromHistory = false;
+      let target = 0;
+      try { target = Number(sessionStorage.getItem(scrollKey())) || 0; } catch { /* storage blocked */ }
+      // The list loads asynchronously: keep trying until the page is tall enough, for at most 2 s.
+      restoringScroll = true;
+      const started = performance.now();
+      const restore = () => {
+        window.scrollTo(0, target);
+        if (Math.abs(window.scrollY - target) < 2 || performance.now() - started > 2000) { restoringScroll = false; return; }
+        frame = window.requestAnimationFrame(restore);
+      };
+      restore();
+    } else {
+      window.scrollTo(0, 0);
+      frame = window.requestAnimationFrame(() => window.scrollTo(0, 0));
+      faqAnchorFrame = window.requestAnimationFrame(() => {
+        const anchorId = decodeURIComponent(window.location.hash.replace(/^#/, ""));
+        if (anchorId) document.getElementById(anchorId)?.scrollIntoView({ behavior: "auto", block: "start" });
+      });
+    }
 
     return () => {
       window.cancelAnimationFrame(frame);
       window.cancelAnimationFrame(faqAnchorFrame);
+      restoringScroll = false;
       root.style.scrollBehavior = previousScrollBehavior;
     };
   }, [location]);

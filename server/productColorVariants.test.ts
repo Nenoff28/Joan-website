@@ -79,7 +79,9 @@ describe("paint color variants", () => {
     expect(productPage).toContain("product-color-variants");
     expect(productPage).toContain('aria-haspopup="listbox"');
     expect(productPage).toContain('role="option"');
-    expect(productPage).toContain('setLocation(`/product/${variant.slug}`)');
+    // Trying sizes or colours replaces the history entry, so one Back returns to the catalogue.
+    expect(productPage).toContain('setLocation(`/product/${variant.slug}`, { replace: true })');
+    expect(productPage).not.toMatch(/setLocation\(`\/product\/\$\{variant\.slug\}`\)/);
     expect(productPage).toContain("variant.sizeLabel");
     expect(productPage).toContain("variant.isOutOfStock");
     expect(productPage).toContain("variant.colorRgb");
