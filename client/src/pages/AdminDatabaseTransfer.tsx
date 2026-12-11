@@ -114,14 +114,14 @@ export default function AdminDatabaseTransfer() {
             <div><h2>Експорт към MySQL</h2><p>Генерира структурата и данните на всички текущи таблици в един .sql файл.</p></div>
             <Download size={22} className="text-[#d71920]" />
           </div>
-          <div className="admin-command-strip">
-            <div><span>01</span><p><b>Свали пълен backup</b> Файлът е съвместим с phpMyAdmin и стандартен MySQL import.</p></div>
-          </div>
+          <div className="admin-panel-body">
+          <p><b>Свали пълен backup.</b> Файлът е съвместим с phpMyAdmin и стандартен MySQL import.</p>
           <button type="button" className="admin-primary" onClick={downloadExport} disabled={exportMutation.isPending}>
             {exportMutation.isPending ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
             {exportMutation.isPending ? "Подготвям SQL…" : "Експортирай базата"}
           </button>
           <p className="mt-3 text-xs text-muted-foreground">Сваленият файл съдържа и служебни записи. Пазете го като чувствителен backup.</p>
+          </div>
         </section>
 
         <section className="admin-panel">
@@ -129,6 +129,7 @@ export default function AdminDatabaseTransfer() {
             <div><h2>Импорт от SQL</h2><p>Качете Joan .sql export. Първо се прави проверка, без да се променя базата.</p></div>
             <FileUp size={22} className="text-[#d71920]" />
           </div>
+          <div className="admin-panel-body">
           <label className="admin-primary inline-flex cursor-pointer">
             <FileUp size={16} /> Избери SQL файл
             <input type="file" accept=".sql,application/sql,text/plain" className="sr-only" onChange={selectFile} />
@@ -147,6 +148,7 @@ export default function AdminDatabaseTransfer() {
               <p className="mt-2 text-xs text-[#8f1419]">Това изтрива и създава наново таблиците от backup-а. Направете export на текущата база преди потвърждение.</p>
             </div>
           ) : null}
+          </div>
         </section>
       </div>
     </section>

@@ -138,7 +138,7 @@ function ContactEnquiryDetailContent() {
       </div>
       <header className="ord-detail-heading">
         <div>
-          <p>КОНТАКТНО ЗАПИТВАНЕ</p>
+          <p>Контактно запитване</p>
           <h1>{enquiry.referenceNumber}</h1>
           <span>Получено на {formatDate(enquiry.createdAt)}</span>
         </div>

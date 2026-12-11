@@ -205,7 +205,7 @@ function RequestDetailContent() {
 
       <header className="ord-detail-heading">
         <div>
-          <p>ЗАЯВКА ЗА ДОСТАВКА</p>
+          <p>Заявка за доставка</p>
           <h1>{order.requestNumber}</h1>
           <span>Получена на {formatDate(order.createdAt)}</span>
         </div>

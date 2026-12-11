@@ -1,16 +1,18 @@
 import { trpc } from "@/lib/trpc";
 import { ALL_PERMISSIONS, canVisitAdminSection } from "@shared/permissions";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
+  SidebarGroup,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
@@ -36,6 +38,7 @@ import {
   PackageSearch,
   PanelLeft,
   Sparkles,
+  Store,
   Tags,
   UsersRound,
 } from "lucide-react";
@@ -43,23 +46,51 @@ import { CSSProperties, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { DashboardLayoutSkeleton } from "./DashboardLayoutSkeleton";
 import { Button } from "./ui/button";
+import "./adminTheme.css";
 
-const menuItems = [
-  { icon: LayoutDashboard, label: "Обзор", path: "/admin" },
-  { icon: Boxes, label: "Артикули", path: "/admin/products" },
-  { icon: PackageSearch, label: "Наличности", path: "/admin/inventory" },
-  { icon: BadgePercent, label: "Промоции", path: "/admin/promotions" },
-  { icon: BookOpen, label: "Брошури", path: "/admin/brochures" },
-  { icon: Tags, label: "Категории", path: "/admin/categories" },
-  { icon: ClipboardList, label: "Заявки", path: "/admin/orders" },
-  { icon: MessageSquare, label: "Запитвания", path: "/admin/enquiries" },
-  { icon: Archive, label: "Исторически поръчки", path: "/admin/legacy-orders" },
-  { icon: History, label: "Активност", path: "/admin/activity" },
-  { icon: Database, label: "База данни", path: "/admin/database", adminOnly: true },
-  { icon: UsersRound, label: "Потребители и роли", path: "/admin/users-roles" },
-  { icon: Sparkles, label: "AI съдържание", path: "/admin/ai-content", adminOnly: true },
-  { icon: Edit3, label: "Ръчно съдържание", path: "/admin/manual-content", adminOnly: true },
+const menuGroups = [
+  {
+    label: "Работа",
+    items: [
+      { icon: LayoutDashboard, label: "Обзор", path: "/admin" },
+      { icon: ClipboardList, label: "Заявки", path: "/admin/orders" },
+      { icon: MessageSquare, label: "Запитвания", path: "/admin/enquiries" },
+    ],
+  },
+  {
+    label: "Каталог",
+    items: [
+      { icon: Boxes, label: "Артикули", path: "/admin/products" },
+      { icon: PackageSearch, label: "Наличности", path: "/admin/inventory" },
+      { icon: BadgePercent, label: "Промоции", path: "/admin/promotions" },
+      { icon: Tags, label: "Категории", path: "/admin/categories" },
+      { icon: BookOpen, label: "Брошури", path: "/admin/brochures" },
+    ],
+  },
+  {
+    label: "Съдържание",
+    items: [
+      { icon: Sparkles, label: "AI съдържание", path: "/admin/ai-content", adminOnly: true },
+      { icon: Edit3, label: "Ръчно съдържание", path: "/admin/manual-content", adminOnly: true },
+    ],
+  },
+  {
+    label: "Архив и достъп",
+    items: [
+      { icon: Archive, label: "Исторически поръчки", path: "/admin/legacy-orders" },
+      { icon: History, label: "Активност", path: "/admin/activity" },
+      { icon: UsersRound, label: "Потребители и роли", path: "/admin/users-roles" },
+      { icon: Database, label: "База данни", path: "/admin/database", adminOnly: true },
+    ],
+  },
 ];
+const menuItems = menuGroups.flatMap(group => group.items);
+// Detail pages (/admin/requests/:id, /admin/enquiries/:id) keep their parent section highlighted.
+const DETAIL_PARENTS: Record<string, string> = { requests: "/admin/orders", enquiries: "/admin/enquiries" };
+const sectionPath = (location: string) => {
+  const [, , section, id] = location.split("/");
+  return id && DETAIL_PARENTS[section] ? DETAIL_PARENTS[section] : location;
+};
 
 const SIDEBAR_WIDTH_KEY = "sidebar-width";
 const DEFAULT_WIDTH = 280;
@@ -126,7 +157,7 @@ export default function DashboardLayout({
   if (!user.canAccess) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-[#f0f1ed] p-6">
-        <div className="max-w-md border-l-4 border-[#d71920] bg-white p-8 shadow-sm">
+        <div className="max-w-md rounded-[10px] border border-[#dcdfd8] bg-white p-8">
           <p className="text-xs font-bold tracking-[0.16em] text-[#d71920] uppercase">
             ЖОАН · ОПЕРАТИВЕН ДОСТЪП
           </p>
@@ -152,6 +183,7 @@ export default function DashboardLayout({
 
   return (
     <SidebarProvider
+      className="admin-app"
       style={
         {
           "--sidebar-width": `${sidebarWidth}px`,
@@ -187,7 +219,7 @@ function DashboardLayoutContent({
     setLocation("/account");
   };
   const [location, setLocation] = useLocation();
-  const { state, toggleSidebar } = useSidebar();
+  const { state, toggleSidebar, setOpenMobile } = useSidebar();
   const isCollapsed = state === "collapsed";
   const [isResizing, setIsResizing] = useState(false);
   const sidebarRef = useRef<HTMLDivElement>(null);
@@ -196,7 +228,11 @@ function DashboardLayoutContent({
   const visibleMenuItems = menuItems.filter(item =>
     (!item.adminOnly || isAdministrator) && canVisitAdminSection(effectivePermissions, item.path)
   );
-  const activeMenuItem = visibleMenuItems.find(item => item.path === location);
+  const currentPath = sectionPath(location);
+  const activeMenuItem = visibleMenuItems.find(item => item.path === currentPath);
+  const visibleGroups = menuGroups
+    .map(group => ({ ...group, items: group.items.filter(item => visibleMenuItems.includes(item)) }))
+    .filter(group => group.items.length);
   const isMobile = useIsMobile();
 
   useEffect(() => {
@@ -243,79 +279,79 @@ function DashboardLayoutContent({
           className="admin-sidebar border-r-0"
           disableTransition={isResizing}
         >
-          <SidebarHeader className="h-16 justify-center">
-            <div className="flex items-center gap-3 px-2 transition-all w-full">
-              <button
-                onClick={toggleSidebar}
-                className="h-8 w-8 flex items-center justify-center hover:bg-accent rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring shrink-0"
-                aria-label="Toggle navigation"
-              >
-                <PanelLeft className="h-4 w-4 text-muted-foreground" />
-              </button>
-              {!isCollapsed ? (
-                <div className="flex items-center gap-2 min-w-0">
-                  <img
-                    src="/media/joan-existing-logo_61725b9d.webp"
-                    alt="Жоан"
-                    className="admin-sidebar-logo"
-                  />
-                  <span className="admin-sidebar-title">Администрация</span>
-                </div>
-              ) : null}
-            </div>
+          <SidebarHeader className="admin-sidebar-head">
+            {!isCollapsed ? (
+              <a href="/admin" className="admin-sidebar-brand" aria-label="Жоан — администрация, начало">
+                <img
+                  src="/media/joan-existing-logo_61725b9d.webp"
+                  alt=""
+                  className="admin-sidebar-logo"
+                />
+                <span className="admin-sidebar-title">Администрация</span>
+              </a>
+            ) : null}
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              className="admin-sidebar-toggle"
+              aria-label={isCollapsed ? "Разгъни менюто" : "Свий менюто"}
+            >
+              <PanelLeft className="h-4 w-4" />
+            </button>
           </SidebarHeader>
 
-          <SidebarContent className="gap-0">
-            <SidebarMenu className="px-2 py-1">
-              {visibleMenuItems.map(item => {
-                const isActive = location === item.path;
-                return (
-                  <SidebarMenuItem key={item.path}>
-                    <SidebarMenuButton
-                      isActive={isActive}
-                      onClick={() => setLocation(item.path)}
-                      tooltip={item.label}
-                      className={`h-10 transition-all font-normal`}
-                    >
-                      <item.icon
-                        className={`h-4 w-4 ${isActive ? "text-primary" : ""}`}
-                      />
-                      <span>{item.label}</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                );
-              })}
-            </SidebarMenu>
-            {!isCollapsed ? (
-              <div className="admin-sidebar-bay">
-                <p>
-                  <b>{user?.role.name ?? "СЛУЖЕБЕН ДОСТЪП"}</b>Само разрешените
-                  за вашата роля раздели.
-                </p>
-              </div>
-            ) : null}
+          <SidebarContent className="admin-sidebar-nav">
+            {visibleGroups.map(group => (
+              <SidebarGroup key={group.label} className="admin-nav-group">
+                <SidebarGroupLabel className="admin-nav-label">{group.label}</SidebarGroupLabel>
+                <SidebarMenu>
+                  {group.items.map(item => (
+                    <SidebarMenuItem key={item.path}>
+                      <SidebarMenuButton
+                        isActive={currentPath === item.path}
+                        onClick={() => {
+                          setLocation(item.path);
+                          setOpenMobile(false);
+                        }}
+                        tooltip={item.label}
+                        className="admin-nav-link"
+                      >
+                        <item.icon className="h-4 w-4" />
+                        <span>{item.label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ))}
+                </SidebarMenu>
+              </SidebarGroup>
+            ))}
           </SidebarContent>
 
-          <SidebarFooter className="p-3">
+          <SidebarFooter className="admin-sidebar-foot">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button className="flex items-center gap-3 rounded-lg px-1 py-1 hover:bg-accent/50 transition-colors w-full text-left group-data-[collapsible=icon]:justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  <Avatar className="h-9 w-9 border shrink-0">
-                    <AvatarFallback className="text-xs font-medium">
-                      {user?.name?.charAt(0).toUpperCase()}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="flex-1 min-w-0 group-data-[collapsible=icon]:hidden">
-                    <p className="text-sm font-medium truncate leading-none">
-                      {user?.name || "-"}
-                    </p>
-                    <p className="text-xs text-muted-foreground truncate mt-1.5">
-                      {user?.email || "-"}
-                    </p>
-                  </div>
+                <button type="button" className="admin-user-chip" aria-label={`Профил: ${user?.name || "служител"}. Отвори меню`}>
+                  <span className="admin-user-avatar" aria-hidden="true">
+                    {user?.name?.charAt(0).toUpperCase() || "?"}
+                  </span>
+                  <span className="admin-user-text">
+                    <b>{user?.name || "-"}</b>
+                    <small>{user?.role.name ?? "Служебен достъп"}</small>
+                  </span>
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuContent align="end" side="top" className="w-56">
+                <DropdownMenuLabel className="admin-user-menu-label">
+                  {user?.email || user?.name || "-"}
+                </DropdownMenuLabel>
+                <DropdownMenuItem
+                  onClick={() => {
+                    window.location.href = "/";
+                  }}
+                  className="cursor-pointer"
+                >
+                  <Store className="mr-2 h-4 w-4" />
+                  <span>Към магазина</span>
+                </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={logout}
                   className="cursor-pointer text-destructive focus:text-destructive"
@@ -337,26 +373,19 @@ function DashboardLayoutContent({
         />
       </div>
 
-      <SidebarInset>
+      <SidebarInset className="admin-inset">
         {isMobile && (
           <div className="admin-mobile-bar">
-            <div className="flex items-center gap-2">
-              <SidebarTrigger className="h-9 w-9 rounded-lg bg-background" />
-              <div className="flex items-center gap-3">
-                <img
-                  src="/media/joan-existing-logo_61725b9d.webp"
-                  alt="Жоан"
-                  className="admin-mobile-logo"
-                />
-                <div className="admin-mobile-title">
-                  <small>ЖОАН · ОПЕРАТИВЕН РЕЖИМ</small>
-                  <span>{activeMenuItem?.label ?? "Меню"}</span>
-                </div>
-              </div>
-            </div>
+            <SidebarTrigger className="admin-mobile-trigger" aria-label="Отвори менюто" />
+            <img
+              src="/media/joan-existing-logo_61725b9d.webp"
+              alt="Жоан"
+              className="admin-mobile-logo"
+            />
+            <span className="admin-mobile-title">{activeMenuItem?.label ?? "Администрация"}</span>
           </div>
         )}
-        <main className="flex-1 p-4">{children}</main>
+        <main className="admin-main">{children}</main>
       </SidebarInset>
     </>
   );

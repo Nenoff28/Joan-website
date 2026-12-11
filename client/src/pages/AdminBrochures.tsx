@@ -142,7 +142,7 @@ export default function AdminBrochures({ permissions }: AdminPageProps) {
       />
       <section className="admin-brochure-command">
         <div>
-          <p className="admin-kicker">АКТИВНА ВЕРСИЯ</p>
+          <p className="admin-brochure-state">Активна версия</p>
           <h2>{active?.title ?? "Няма активна брошура"}</h2>
           <p>
             {active

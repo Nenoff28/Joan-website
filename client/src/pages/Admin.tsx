@@ -360,9 +360,8 @@ function AdminOverview({ permissions }: AdminPageProps) {
       </section>
       <section className="admin-command-strip">
         <div>
-          <span>01</span>
           <p>
-            <b>КАЧЕСТВО НА КАТАЛОГА</b>
+            <b>Качество на каталога</b>
             {metrics.catalogueIssues
               ? `${metrics.catalogueIssues} записа имат нужда от допълване.`
               : "Няма открити записи за допълване."}
@@ -377,9 +376,8 @@ function AdminOverview({ permissions }: AdminPageProps) {
           </button>
         </div>
         <div>
-          <span>02</span>
           <p>
-            <b>НАЛИЧНОСТИ</b>
+            <b>Наличности</b>
             {metrics.stockAttention
               ? `${metrics.stockAttention} артикула са в контролна зона.`
               : "Няма артикули за незабавна проверка."}
@@ -394,9 +392,8 @@ function AdminOverview({ permissions }: AdminPageProps) {
           </button>
         </div>
         <div>
-          <span>03</span>
           <p>
-            <b>ЗАЯВКИ</b>
+            <b>Заявки</b>
             {summary.data.newOrders
               ? `${summary.data.newOrders} нови заявки очакват обработка.`
               : "Няма нови заявки в момента."}
@@ -1709,7 +1706,7 @@ function AdminProducts({ permissions }: AdminPageProps) {
                           >
                             Редакция <ArrowUpRight size={15} />
                           </button>
-                          <button type="button" className="admin-product-remove" disabled={saving || Boolean(uploadProgress)} onClick={() => requestArchive(product, true)} aria-label={`Премахни ${product.name}`}><Trash2 size={15} /> Премахни</button>
+                          <button type="button" className="admin-product-remove" disabled={saving || Boolean(uploadProgress)} onClick={() => requestArchive(product, true)} aria-label={`Премахни ${product.name}`} title="Премахни от сайта"><Trash2 size={15} /><span className="admin-action-text"> Премахни</span></button>
                           </>}
                           </div>
                         ) : (
@@ -1865,12 +1862,12 @@ function AdminInventory({ permissions }: AdminPageProps) {
       )}
       <section className="admin-inventory-summary">
         <div>
-          <span>КОНТРОЛНА ЗОНА</span>
+          <span>Контролна зона</span>
           <b>{operations.data.metrics.stockAttention}</b>
           <p>активни артикула с количество до 2</p>
         </div>
         <div>
-          <span>НАЛИЧНИ НА СКЛАД</span>
+          <span>Налични на склад</span>
           <b>
             {operations.data.metrics.activeProducts -
               operations.data.metrics.stockAttention}
@@ -1878,7 +1875,7 @@ function AdminInventory({ permissions }: AdminPageProps) {
           <p>извън текущата контролна зона</p>
         </div>
         <div>
-          <span>РАБОТНО ПРАВИЛО</span>
+          <span>Работно правило</span>
           <p>Всяка промяна се записва с администратор и час на операцията.</p>
         </div>
       </section>
@@ -1984,13 +1981,13 @@ function AdminPromotions({ permissions }: AdminPageProps) {
       <section className="admin-promotion-overview">
         <div>
           <BadgePercent size={23} />
-          <span>АКТИВНИ ПРОМОЦИИ</span>
+          <span>Активни промоции</span>
           <b>{operations.data.metrics.promotions}</b>
           <p>Показват се само записи с налична промоционална информация.</p>
         </div>
         <div>
           <AlertTriangle size={23} />
-          <span>КАЧЕСТВО НА ЦЕНИТЕ</span>
+          <span>Качество на цените</span>
           <b>
             {
               operations.data.qualityQueue.filter(product =>
