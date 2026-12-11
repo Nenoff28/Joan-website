@@ -9,12 +9,11 @@ const privacy = read("client/src/pages/Privacy.tsx");
 const storefront = read("client/src/components/Storefront.tsx");
 const consent = read("client/src/components/CookieConsent.tsx");
 const html = read("client/index.html");
-const vite = read("server/_core/vite.ts");
+const vite = read("server/_core/production.ts");
 const prefetch = read("client/src/ssr/prefetch.ts");
 const catalogueService = read("server/catalogueService.ts");
 const notFound = read("client/src/pages/NotFound.tsx");
 const globalCss = read("client/src/index.css");
-const componentShowcase = read("client/src/pages/ComponentShowcase.tsx");
 
 describe("launch readiness SEO and privacy regressions", () => {
   it("exposes the dedicated Privacy Policy route with a real data-processing explanation", () => {
@@ -52,9 +51,6 @@ describe("launch readiness SEO and privacy regressions", () => {
     expect(globalCss).toContain(":focus-visible");
   });
 
-  it("does not retain the broken components breadcrumb destination", () => {
-    expect(componentShowcase).not.toContain('href="/components"');
-  });
 
   it("updates client-side social metadata and keeps a privacy entry in the footer", () => {
     expect(storefront).toContain('meta[property="og:title"]');

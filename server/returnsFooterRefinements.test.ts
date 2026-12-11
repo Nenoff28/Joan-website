@@ -27,9 +27,9 @@ describe("returns FAQ and footer refinements", () => {
     expect(storefrontSource).toContain('aria-label="Joan on Facebook"');
     expect(storefrontSource).toContain('Joan on Instagram — profile coming soon');
     expect(storefrontSource).toContain('Joan on TikTok — profile coming soon');
-    expect(storefrontSource).toContain('src="/manus-storage/joan-facebook-alpha-transparent_00d72f60.png"');
-    expect(storefrontSource).toContain('src="/manus-storage/joan-instagram-alpha-transparent_ad89717c.png"');
-    expect(storefrontSource).toContain('src="/manus-storage/joan-tiktok-replacement-transparent_e8932721.png"');
+    expect(storefrontSource).toContain('src="/media/joan-facebook-alpha-transparent_00d72f60.png"');
+    expect(storefrontSource).toContain('src="/media/joan-instagram-alpha-transparent_ad89717c.png"');
+    expect(storefrontSource).toContain('src="/media/joan-tiktok-replacement-transparent_e8932721.png"');
     expect(storefrontSource).toContain('alt="Joan on Facebook"');
     expect(storefrontSource).toContain('href="https://maps.app.goo.gl/fJW7QuQC9hL4jtqQ8"');
     expect(storefrontSource).toContain('className="footer-contact-line footer-map-link"');

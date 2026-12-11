@@ -21,7 +21,6 @@ const service = vi.hoisted(() => ({
   getAdminProducts: vi.fn(),
   getAdminSummary: vi.fn(),
   getAdminOperations: vi.fn(),
-  getPublicCatalogue: vi.fn(),
   getPublicCatalogueMetadata: vi.fn(),
   getPublicCataloguePage: vi.fn(),
   getPublicProductBySlug: vi.fn(),

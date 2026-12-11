@@ -21,7 +21,7 @@ import Privacy from "./pages/Privacy";
 import NotFound from "./pages/NotFound";
 import Checkout from "./pages/Checkout";
 import Favorites from "./pages/Favorites";
-import CustomerAccount, { CustomerActivation } from "./pages/CustomerAccount";
+import CustomerAccount from "./pages/CustomerAccount";
 
 const Admin = lazy(() => import("./pages/Admin"));
 const AdminOrderDetail = lazy(() => import("./pages/AdminOrderDetail"));
@@ -95,7 +95,6 @@ function AppRoutes() {
         <Route path="/checkout" component={Checkout} />
         <Route path="/favorites" component={Favorites} />
         <Route path={"/returns"} component={Returns} />
-        <Route path="/account/activate" component={CustomerActivation} />
         <Route path="/account" component={CustomerAccount} />
         <Route path="/admin/requests/:id" component={AdminOrderDetailClientRoute} />
         <Route path="/admin/enquiries/:id" component={AdminContactEnquiryDetailClientRoute} />

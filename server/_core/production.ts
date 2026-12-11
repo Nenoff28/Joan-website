@@ -27,7 +27,7 @@ function headTags(head: HeadMeta) {
   ].filter(Boolean).join("\n");
 }
 
-function compose(template: string, html: string, head: HeadMeta, state: unknown, nonce?: string) {
+export function compose(template: string, html: string, head: HeadMeta, state: unknown, nonce?: string) {
   const stateJson = JSON.stringify(superjson.serialize(state)).replace(/</g, "\\u003c");
   const nonceAttribute = nonce ? ` nonce="${nonce}"` : "";
   return template.replace("</body>", () => `<script${nonceAttribute}>window.__RQ_STATE__=${stateJson}</script></body>`).replace("<!--app-head-->", () => headTags(head)).replace("<!--app-html-->", () => html);
@@ -36,7 +36,7 @@ function compose(template: string, html: string, head: HeadMeta, state: unknown,
 function normalizePath(reqPath: string, originalUrl: string) { const query = originalUrl.slice(reqPath.length); return (reqPath.replace(/\/+$/, "") || "/").replace(/^\/\/+/, "/") + query; }
 function productionDistRoot() { return path.resolve(process.cwd(), "dist"); }
 
-async function canonicalProductRedirect(req: Request, res: Response) {
+export async function canonicalProductRedirect(req: Request, res: Response) {
   const requestUrl = new URL(req.originalUrl, "http://localhost");
   const match = requestUrl.pathname.match(/^\/product\/([a-z0-9-]+)$/);
   if (!match) return false;
@@ -48,8 +48,8 @@ async function canonicalProductRedirect(req: Request, res: Response) {
   return false;
 }
 
-export function serveProductionStatic(app: Express) {
-  const distPath = path.join(productionDistRoot(), "public");
+/** `distPath` lets the dev server point at the same build output from its own folder. */
+export function serveProductionStatic(app: Express, distPath = path.join(productionDistRoot(), "public")) {
   const ssrEntryPath = path.join(productionDistRoot(), "server-ssr", "entry-server.js");
   app.get("/cart", (_req, res) => res.redirect(301, "/checkout"));
   app.get("/robots.txt", (_req, res) => res.set("Cache-Control", "public, max-age=3600").type("text/plain").send(`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /account\nDisallow: /checkout\nDisallow: /favorites\nSitemap: ${canonicalOrigin}/sitemap.xml\n`));

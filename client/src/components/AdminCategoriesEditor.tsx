@@ -131,7 +131,6 @@ export default function AdminCategoriesEditor({
       utils.admin.products.invalidate(),
       utils.admin.operations.invalidate(),
       utils.catalogue.metadata.invalidate(),
-      utils.catalogue.list.invalidate(),
       utils.catalogue.page.invalidate(),
     ]);
   }

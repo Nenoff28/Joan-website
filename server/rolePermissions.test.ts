@@ -54,7 +54,6 @@ const fixtures = vi.hoisted(() => {
     getAdminSummary: vi.fn(),
     getPublicBestSellers: vi.fn(),
     getPublicBrochure: vi.fn(),
-    getPublicCatalogue: vi.fn(),
     getPublicCatalogueMetadata: vi.fn(),
     getPublicCataloguePage: vi.fn(),
     getPublicProductBySlug: vi.fn(),

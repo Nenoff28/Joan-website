@@ -81,7 +81,7 @@ describe("homepage SEO audit regressions", () => {
     expect(homeSource).not.toContain('className="hero-video"');
     expect(aboutSource).toContain('className="about-video"');
     expect(aboutSource).toContain(
-      'src="/manus-storage/joan-hero_0c2a067a.mp4"'
+      'src="/media/joan-hero-hd.mp4"'
     );
     expect(stylesheet).toContain(
       ".feature-category-card::before, .feature-category-card::after, .all-category-grid .feature-category-card::before, .all-category-grid .feature-category-card::after { content: none !important; }"

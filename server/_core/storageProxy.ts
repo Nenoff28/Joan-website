@@ -11,6 +11,8 @@ export function registerStorageProxy(app: Express) {
     const uploads = express.static(path.join(uploadRoot, "uploads"), { fallthrough: true, immutable: true, maxAge: "7d" });
     app.use("/media/uploads", uploads);
     app.use("/manus-storage/uploads", uploads);
+  } else {
+    console.warn("[StorageProxy] LOCAL_UPLOAD_DIR is not set: admin uploads are disabled in production. Set it to a persistent folder outside dist/.");
   }
   const defaultMediaCandidates = process.env.NODE_ENV === "production"
     ? [path.resolve(process.cwd(), "dist/public/media"), path.resolve(process.cwd(), "public/media")]

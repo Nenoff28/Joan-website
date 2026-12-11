@@ -135,3 +135,6 @@ client/public/media/uploads/
 
 # Catalogue AI team working files (local batches, reports)
 .catalog-work/
+
+# Automatic database copies made before an admin import (contain customer data)
+/backups/

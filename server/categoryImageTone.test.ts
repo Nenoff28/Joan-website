@@ -33,25 +33,25 @@ describe("natural category photography and readable captions", () => {
       categories.map(category => [category.slug, category.image])
     );
     expect(images["za-doma"]).toBe(
-      "/manus-storage/joan-home-calm-20261018_cf212abf.jpg"
+      "/media/joan-home-calm-20261018_cf212abf.jpg"
     );
     expect(images.stroitelstvo).toBe(
-      "/manus-storage/joan-construction-calm-20261018_4d80e6ca.jpg"
+      "/media/joan-construction-calm-20261018_4d80e6ca.jpg"
     );
     expect(images).toMatchObject({
-      instrumenti: "/manus-storage/joan-tools-natural-20261017_514b8fe3.jpg",
-      gradina: "/manus-storage/joan-garden-materials_4dda013b.jpg",
-      banya: "/manus-storage/joan-bathroom-natural-20261017_e0d5874f.jpg",
-      osvetlenie: "/manus-storage/joan-lighting-electrical_530229da.jpg",
+      instrumenti: "/media/joan-tools-natural-20261017_514b8fe3.jpg",
+      gradina: "/media/joan-garden-materials_4dda013b.jpg",
+      banya: "/media/joan-bathroom-natural-20261017_e0d5874f.jpg",
+      osvetlenie: "/media/joan-lighting-electrical_530229da.jpg",
       "podovi-i-stenni-pokritiya":
-        "/manus-storage/joan-floor-wall-surfaces_a5ee519f.jpg",
-      "v-i-k": "/manus-storage/joan-plumbing-natural-20261017_46488f92.jpg",
+        "/media/joan-floor-wall-surfaces_a5ee519f.jpg",
+      "v-i-k": "/media/joan-plumbing-natural-20261017_46488f92.jpg",
       "vrati-obkov-krepezhi":
-        "/manus-storage/joan-doors-fittings-fasteners_7b8c2d09.jpg",
+        "/media/joan-doors-fittings-fasteners_7b8c2d09.jpg",
       "boi-lakove-mazilki":
-        "/manus-storage/joan-paints-natural-20261017_4567cf1a.jpg",
+        "/media/joan-paints-natural-20261017_4567cf1a.jpg",
       "rabotno-obleklo":
-        "/manus-storage/joan-workwear-natural-20261017_f45a7361.jpg",
+        "/media/joan-workwear-natural-20261017_f45a7361.jpg",
     });
   });
 
@@ -80,7 +80,7 @@ describe("natural category photography and readable captions", () => {
     expect(new Set(images).size).toBe(5);
     for (const image of images) {
       expect(image).toMatch(
-        /^\/manus-storage\/joan-[a-z]+-natural-20261017_[a-f0-9]+\.jpg$/
+        /^\/media\/joan-[a-z]+-natural-20261017_[a-f0-9]+\.jpg$/
       );
     }
   });

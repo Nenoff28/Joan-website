@@ -53,7 +53,6 @@ const menuItems = [
   { icon: Tags, label: "Категории", path: "/admin/categories" },
   { icon: ClipboardList, label: "Заявки", path: "/admin/orders" },
   { icon: MessageSquare, label: "Запитвания", path: "/admin/enquiries" },
-  { icon: UsersRound, label: "Клиенти", path: "/admin/customers" },
   { icon: Archive, label: "Исторически поръчки", path: "/admin/legacy-orders" },
   { icon: History, label: "Активност", path: "/admin/activity" },
   { icon: Database, label: "База данни", path: "/admin/database", adminOnly: true },

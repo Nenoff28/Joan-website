@@ -52,12 +52,10 @@ describe("public English localization", () => {
     expect(productSource).toContain('product.availabilityCode === "out_of_stock" ? "Out of stock"');
   });
 
-  it("localizes customer profile, sign-in and account-activation interface copy", () => {
+  it("localizes customer profile and sign-in interface copy", () => {
     expect(accountSource).toContain('"CUSTOMER ACCOUNT"');
     expect(accountSource).toContain('"Sign in to your account."');
     expect(accountSource).toContain('"Previous orders"');
-    expect(accountSource).toContain('"Activate your account"');
-    expect(accountSource).toContain('"Save new password"');
   });
 
   it("localizes the public not-found fallback", () => {

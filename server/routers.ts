@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { MAX_ITEM_QUANTITY } from "@shared/cart";
-import { additionalCustomerProcedures, assertCustomerSameOrigin } from "./customerAuthRouter";
+import { additionalCustomerProcedures, assertCustomerSameOrigin, clientAddress } from "./customerAuthRouter";
 import { z } from "zod";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
@@ -31,7 +31,6 @@ import {
   getAdminOperations,
   getAdminPromotionCampaigns,
   getAdminPromotionProducts,
-  getPublicCatalogue,
   getPublicCatalogueMetadata,
   getPublicCataloguePage,
   getPublicBestSellers,
@@ -61,15 +60,13 @@ import {
   logAdminActivity,
 } from "./catalogueService";
 import {
-  activateCustomerAccount,
   clearCustomerSession,
   getCustomerFromRequest,
   getCustomerIdentityFromRequest,
   getCustomerOrderRequests,
   updateCustomerContact,
-  importLegacyCustomers,
+  assertCustomerLoginRateLimit,
   loginCustomer,
-  previewLegacyCustomerWorkbook,
 } from "./customerAccounts";
 import { importLegacyOrders, previewLegacyOrders } from "./legacyOrders";
 import { exportDatabase, importDatabase, previewDatabaseImport } from "./databaseTransfer";
@@ -111,8 +108,7 @@ export const appRouter = router({
   }),
   staff: staffRouter,
   access: accessRouter,
-  catalogue: router({
-    list: publicProcedure.input(publicCatalogueLanguageInput).query(({ input }) => getPublicCatalogue(input?.language)),
+  catalogue: router({
     metadata: publicProcedure.input(publicCatalogueLanguageInput).query(({ input }) => getPublicCatalogueMetadata(input?.language)),
     page: publicProcedure.input(publicCataloguePageSchema).query(({ input }) => getPublicCataloguePage(input)),
     bestSellers: publicProcedure.input(publicCatalogueLanguageInput).query(({ input }) => getPublicBestSellers(8, input?.language)),
@@ -169,8 +165,7 @@ export const appRouter = router({
     me: publicProcedure.query(({ ctx }) => getCustomerFromRequest(ctx.req.headers.cookie)),
     myRequests: publicProcedure.query(async ({ ctx }) => { const identity = await getCustomerIdentityFromRequest(ctx.req.headers.cookie); return identity ? getCustomerOrderRequests(identity.id) : { verified: false, requests: [] }; }),
     updateContact: publicProcedure.input(z.object({ firstName: z.string().trim().min(1).max(120), lastName: z.string().trim().min(1).max(120), phone: z.string().trim().max(64).nullable() })).mutation(async ({ input, ctx }) => { assertCustomerSameOrigin(ctx.req); const identity = await getCustomerIdentityFromRequest(ctx.req.headers.cookie); if (!identity) throw new TRPCError({ code: "UNAUTHORIZED" }); return updateCustomerContact(identity.id, { ...input, phone: input.phone || null }); }),
-    login: publicProcedure.input(z.object({ email: z.string().trim().email().max(320), password: z.string().min(1).max(256) })).mutation(({ input, ctx }) => { assertCustomerSameOrigin(ctx.req); return loginCustomer(input.email, input.password, ctx.res); }),
-    activate: publicProcedure.input(z.object({ token: z.string().trim().min(32).max(160), password: z.string().min(12).max(256) })).mutation(({ input, ctx }) => { assertCustomerSameOrigin(ctx.req); return activateCustomerAccount(input.token, input.password, ctx.res); }),
+    login: publicProcedure.input(z.object({ email: z.string().trim().email().max(320), password: z.string().min(1).max(256) })).mutation(({ input, ctx }) => { assertCustomerSameOrigin(ctx.req); try { assertCustomerLoginRateLimit(`ip:${clientAddress(ctx.req)}`); } catch (error) { throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: (error as Error).message }); } return loginCustomer(input.email, input.password, ctx.res); }),
     logout: publicProcedure.mutation(({ ctx }) => { clearCustomerSession(ctx.res); return { success: true } as const; }),
   }),
   admin: router({
@@ -211,12 +206,6 @@ export const appRouter = router({
     contactEnquiries: permissionProcedure("enquiries.read").query(() => getAdminContactEnquiries()),
     contactEnquiryDetail: permissionProcedure("enquiries.read").input(z.object({ id: z.number().int().positive() })).query(({ input }) => getAdminContactEnquiryDetail(input.id)),
     brochures: permissionProcedure("brochures.read").query(() => getAdminBrochures()),
-    previewLegacyCustomerImport: permissionProcedure("customers.read").input(z.object({ workbookData: z.string().min(32).max(12_000_000) })).mutation(({ input }) => previewLegacyCustomerWorkbook(input.workbookData)),
-    importLegacyCustomers: permissionProcedure("customers.import").input(z.object({ workbookData: z.string().min(32).max(12_000_000) })).mutation(async ({ input, ctx }) => {
-      const result = await importLegacyCustomers(input.workbookData, ctx.user.id);
-      await logAdminActivity(ctx.user.id, "customer_profiles.imported", "customer_profile_import", null, { importedProfiles: result.importedProfiles, importedAddresses: result.importedAddresses, pendingActivation: result.pendingActivation, disabledProfiles: result.disabledProfiles });
-      return result;
-    }),
     previewLegacyOrderImport: permissionProcedure("legacy_orders.read").input(z.object({ csvData: z.string().min(32).max(12_000_000) })).mutation(({ input }) => previewLegacyOrders(input.csvData)),
     importLegacyOrders: permissionProcedure("legacy_orders.import").input(z.object({ csvData: z.string().min(32).max(12_000_000) })).mutation(async ({ input, ctx }) => {
       const result = await importLegacyOrders(input.csvData);

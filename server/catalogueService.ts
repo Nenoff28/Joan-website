@@ -548,21 +548,6 @@ export function getPublicBrochure() {
   return cachedPublicRead("brochure", 30_000, getPublicBrochureUncached);
 }
 
-export async function getPublicCatalogue(language: CatalogueLanguage = "bg") {
-  await ensureCatalogueSeeded();
-  const db = await requireDb();
-  const [categoryRows, productRows] = await Promise.all([
-    db.select({ category: catalogueCategories, english: catalogueCategoryEnglish }).from(catalogueCategories).leftJoin(catalogueCategoryEnglish, eq(catalogueCategoryEnglish.categoryId, catalogueCategories.id)).where(eq(catalogueCategories.isArchived, false)).orderBy(asc(catalogueCategories.sortOrder)),
-    db.select({ product: catalogueProducts, category: catalogueCategories, english: catalogueProductEnglish, manufacturer: catalogueManufacturers }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).leftJoin(catalogueProductEnglish, eq(catalogueProductEnglish.productId, catalogueProducts.id)).leftJoin(catalogueManufacturers, eq(catalogueProducts.brand, catalogueManufacturers.name)).where(and(eq(catalogueProducts.isActive, true), eq(catalogueCategories.isActive, true), eq(catalogueCategories.isArchived, false), isNull(catalogueCategories.legacyCategoryId), isNull(catalogueCategories.parentId))).orderBy(desc(catalogueProducts.updatedAt)),
-  ]);
-  const rows = categoryRows.map((row) => row.category);
-  const englishById: CategoryEnglishMap = new Map(categoryRows.flatMap((row) => row.english ? [[row.category.id, row.english] as const] : []));
-  const roots = rootCategories(rows, true);
-  const activePromotions = await activePromotionsByProductIds(db, productRows.map((row) => row.product.id));
-  const logos = await manufacturerLogoIndex(db);
-  return { categories: roots.map((root) => publicCategory(root, englishById.get(root.id), language, categoryTreeForRows(rows, root, true, language, englishById))), products: productRows.map((row) => publicProduct(row.product, row.category, row.english, language, (row.manufacturer?.officialLogoUrl || logoByBrand(logos, row.product.brand)), activePromotions.get(row.product.id))) };
-}
-
 export type PublicCataloguePageInput = {
   language?: CatalogueLanguage;
   promotion?: boolean;

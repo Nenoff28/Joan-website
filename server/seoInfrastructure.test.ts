@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const html = readFileSync(resolve(process.cwd(), "client/index.html"), "utf8");
-const vite = readFileSync(resolve(process.cwd(), "server/_core/vite.ts"), "utf8");
+const vite = readFileSync(resolve(process.cwd(), "server/_core/production.ts"), "utf8");
 const prefetch = readFileSync(resolve(process.cwd(), "client/src/ssr/prefetch.ts"), "utf8");
 const productPage = readFileSync(resolve(process.cwd(), "client/src/pages/Product.tsx"), "utf8");
 const sitemapService = readFileSync(resolve(process.cwd(), "server/catalogueService.ts"), "utf8");

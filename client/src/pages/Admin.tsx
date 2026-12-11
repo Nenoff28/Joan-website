@@ -5,10 +5,12 @@ import AdminCategoriesEditor from "@/components/AdminCategoriesEditor";
 import AdminAIContent from "./AdminAIContent";
 import AdminManualContent from "./AdminManualContent";
 import AdminDatabaseTransfer from "./AdminDatabaseTransfer";
+import AdminBrochures from "./AdminBrochures";
+import { formatDate, AccessDeniedState, EmptyState, ErrorState, LoadingState, ReadOnlyBadge, ShellHeading, can, type AdminPageProps } from "./AdminShared";
 import { trpc } from "@/lib/trpc";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 import { latinPathToken, type CategoryNode } from "@/lib/categoryHierarchy";
-import { ALL_PERMISSIONS, canVisitAdminSection, firstAdminPath, hasPermission, type Permission } from "@shared/permissions";
+import { ALL_PERMISSIONS, canVisitAdminSection, firstAdminPath } from "@shared/permissions";
 import { productPayloadSchema, productFieldErrors, readableProductError } from "@shared/productValidation";
 import { productImageType, readProductImage, uploadProductImagesSequentially } from "@/lib/productImageUpload";
 import {
@@ -16,13 +18,11 @@ import {
   Archive,
   ArrowUpRight,
   BadgePercent,
-  BookOpen,
   Boxes,
   CheckCircle2,
   ChevronsUpDown,
   ClipboardList,
   Download,
-  FileCheck2,
   FileUp,
   Filter,
   History,
@@ -33,16 +33,9 @@ import {
   PackageSearch,
   Plus,
   Save,
-  Tags,
   Trash2,
-  UsersRound,
   X,
 } from "lucide-react";
-import {
-  GlobalWorkerOptions,
-  getDocument,
-} from "pdfjs-dist/legacy/build/pdf.mjs";
-import pdfWorker from "pdfjs-dist/legacy/build/pdf.worker.mjs?url";
 import { ChangeEvent, DragEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
@@ -165,17 +158,6 @@ type AdminContactEnquiry = {
   adminNote: string | null;
   createdAt: Date;
 };
-type AdminBrochure = {
-  id: number;
-  title: string;
-  pageUrls: string[];
-  pageCount: number;
-  sourcePdfUrl: string | null;
-  isActive: boolean;
-  isArchived: boolean;
-  createdAt: Date | null;
-  updatedAt: Date | null;
-};
 
 const statusLabels: Record<OrderStatus, string> = {
   new: "Нова",
@@ -221,11 +203,7 @@ const categoryNodeCount = (nodes: CategoryNode[]): number =>
   );
 const flattenProductCategories = (nodes: ProductCategoryOption[], depth = 0): Array<ProductCategoryOption & { depth: number }> =>
   nodes.flatMap(node => [{ ...node, depth }, ...flattenProductCategories(node.children ?? [], depth + 1)]);
-const formatDate = (value: Date | string) =>
-  new Date(value).toLocaleString("bg-BG", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+
 const money = (value?: string) => value?.replace("€", "") ?? "";
 const euro = (value: number) =>
   new Intl.NumberFormat("bg-BG", { style: "currency", currency: "EUR" }).format(
@@ -238,14 +216,7 @@ type StaffPermissionState = {
   role: { slug: string };
   source: "customer";
 };
-type AdminPageProps = Pick<StaffPermissionState, "permissions">;
 
-const can = (permissions: readonly string[], permission: Permission) =>
-  hasPermission(permissions, permission);
-
-function ReadOnlyBadge({ text = "Само преглед" }: { text?: string }) {
-  return <span className="admin-count">{text}</span>;
-}
 
 function SortableHeader({
   label,
@@ -262,40 +233,8 @@ function SortableHeader({
   </button>;
 }
 
-function AccessDeniedState({ text = "Нямате права за тази административна секция." }: { text?: string }) {
-  return (
-    <section className="admin-workspace" role="alert">
-      <div className="admin-error">
-        <b>Достъпът е ограничен.</b> {text}
-      </div>
-    </section>
-  );
-}
 
-GlobalWorkerOptions.workerSrc = pdfWorker;
 
-function ShellHeading({
-  section,
-  title,
-  text,
-  action,
-}: {
-  section: string;
-  title: string;
-  text: string;
-  action?: React.ReactNode;
-}) {
-  return (
-    <header className="admin-heading" data-section={section}>
-      <div>
-        {/* The section name already shows as the active sidebar item; a kicker above the title repeated it. */}
-        <h1>{title}</h1>
-        <p>{text}</p>
-      </div>
-      {action}
-    </header>
-  );
-}
 
 function AdminOverview({ permissions }: AdminPageProps) {
   const canDashboard = can(permissions, "dashboard.read");
@@ -763,7 +702,6 @@ function AdminProducts({ permissions }: AdminPageProps) {
     await Promise.all([
       utils.admin.products.invalidate(),
       utils.admin.operations.invalidate(),
-      utils.catalogue.list.invalidate(),
       utils.catalogue.page.invalidate(),
       utils.catalogue.product.invalidate(),
       utils.catalogue.metadata.invalidate(),
@@ -1880,7 +1818,6 @@ function AdminInventory({ permissions }: AdminPageProps) {
         utils.admin.inventory.invalidate(),
         utils.admin.products.invalidate(),
         utils.admin.summary.invalidate(),
-        utils.catalogue.list.invalidate(),
       ]);
       setStockConfirmOpen(false);
       setStockSaveError("");
@@ -2230,7 +2167,7 @@ function PromotionCampaignPanel({ products, canWrite, categoryId, categoryTree, 
     setSelectedIds([]);
     setRowDrafts({});
   }, [categoryId]);
-  const refresh = async () => Promise.all([utils.admin.promotionCampaigns.invalidate(), utils.admin.operations.invalidate(), utils.catalogue.page.invalidate(), utils.catalogue.list.invalidate()]);
+  const refresh = async () => Promise.all([utils.admin.promotionCampaigns.invalidate(), utils.admin.operations.invalidate(), utils.catalogue.page.invalidate()]);
   const resetEditor = () => {
     setEditingId(null);
     setForm({ name: "", discountPercent: "", fixedPriceEur: "", startsAt: "", endsAt: "" });
@@ -2350,7 +2287,6 @@ function PromotionEditor({ product, canWrite }: { product: AdminProduct; canWrit
       await Promise.all([
         utils.admin.operations.invalidate(),
         utils.admin.products.invalidate(),
-        utils.catalogue.list.invalidate(),
       ]);
       toast("Промоцията е записана.");
     },
@@ -2661,159 +2597,6 @@ function AdminContactEnquiries({ permissions }: AdminPageProps) {
   );
 }
 
-function AdminCustomers({ permissions }: AdminPageProps) {
-  const [workbookData, setWorkbookData] = useState<string | null>(null);
-  const [fileName, setFileName] = useState("");
-  const canReadCustomers = can(permissions, "customers.read");
-  const canImportCustomers = can(permissions, "customers.import");
-  const preview = trpc.admin.previewLegacyCustomerImport.useMutation({
-    onError: error =>
-      toast.error(error.message || "Файлът не може да бъде проверен."),
-  });
-  const importer = trpc.admin.importLegacyCustomers.useMutation({
-    onSuccess: result => {
-      setWorkbookData(null);
-      setFileName("");
-      toast.success(
-        `Импортирани са ${result.importedProfiles} клиентски профила и ${result.importedAddresses} адреса.`
-      );
-    },
-    onError: error => toast.error(error.message || "Импортът беше прекратен."),
-  });
-  function selectFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    if (
-      (!/\.xlsx$/i.test(file.name) &&
-        file.type !==
-          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") ||
-      file.size > 8 * 1024 * 1024
-    ) {
-      toast.error("Изберете Excel файл .xlsx до 8 MB.");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const value = String(reader.result);
-      setWorkbookData(value);
-      setFileName(file.name);
-      if (canReadCustomers) preview.mutate({ workbookData: value });
-    };
-    reader.readAsDataURL(file);
-  }
-  const isReady = Boolean(
-    workbookData &&
-      preview.data &&
-      preview.data.duplicateEmailCount === 0 &&
-      preview.data.missingRequiredFieldCount === 0
-  );
-  return (
-    <section className="admin-workspace">
-      <ShellHeading
-        section="КЛИЕНТИ"
-        title="Прехвърляне на клиентски профили"
-        text="Проверете и импортирайте профили и адреси от OpenCart. Стари пароли, salt стойности и други password-related полета не се записват."
-        action={!canImportCustomers ? <ReadOnlyBadge text="Само преглед · импортът е недостъпен" /> : undefined}
-      />
-      <section className="admin-edit-panel admin-customer-import">
-        <div className="admin-panel-head">
-          <div>
-            <p className="admin-kicker">ЗАЩИТЕН ИМПОРТ</p>
-            <h2>Customers + Addresses</h2>
-          </div>
-          <span className="admin-count">само администратор</span>
-        </div>
-        <p>
-          Качете единствено файла <b>customers-YYYY-MM-DD.xlsx</b>. Системата
-          анализира само профили и адреси, създава отделни клиентски записи и
-          изисква нова парола при първо влизане.
-        </p>
-        <div className="admin-brochure-upload-zone">
-          <UsersRound size={30} />
-          <div>
-            <b>{fileName || "Изберете OpenCart customer export"}</b>
-            <p>
-              Файлът не се публикува в сайта. Преди реалния импорт се показват
-              единствено агрегирани проверки.
-            </p>
-          </div>
-          <label className="admin-primary">
-            <FileUp size={17} /> Избери Excel
-            <input
-              type="file"
-              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-              onChange={selectFile}
-              disabled={!canReadCustomers || preview.isPending || importer.isPending}
-            />
-          </label>
-        </div>
-        {preview.isPending && (
-          <p className="admin-loading">
-            <Loader2 size={18} className="animate-spin" /> Проверка на
-            структурата…
-          </p>
-        )}
-        {preview.data && (
-          <div className="admin-customer-import-summary">
-            <div>
-              <span>Валидни профили</span>
-              <b>{preview.data.customerCount}</b>
-            </div>
-            <div>
-              <span>Адреси</span>
-              <b>{preview.data.addressCount}</b>
-            </div>
-            <div>
-              <span>За активиране</span>
-              <b>{preview.data.activeAndApprovedCount}</b>
-            </div>
-            <div>
-              <span>Деактивирани</span>
-              <b>{preview.data.disabledCount}</b>
-            </div>
-            <div>
-              <span>Дублирани имейли</span>
-              <b>{preview.data.duplicateEmailCount}</b>
-            </div>
-            <div>
-              <span>Непълни записи</span>
-              <b>{preview.data.missingRequiredFieldCount}</b>
-            </div>
-          </div>
-        )}
-        {preview.data && !isReady && (
-          <p className="admin-form-error">
-            Импортът е блокиран: коригирайте дублираните или непълните записи в
-            изходния Excel файл.
-          </p>
-        )}
-        <div className="admin-form-actions">
-          {canImportCustomers && <button
-            type="button"
-            className="admin-primary"
-            disabled={!isReady || importer.isPending}
-            onClick={() => {
-              if (workbookData && canImportCustomers) importer.mutate({ workbookData });
-            }}
-          >
-            {importer.isPending ? (
-              <>
-                <Loader2 size={17} className="animate-spin" /> Импортиране…
-              </>
-            ) : (
-              <>
-                <CheckCircle2 size={17} /> Импортирай проверените профили
-              </>
-            )}
-          </button>}
-          {!canImportCustomers && <ReadOnlyBadge text="Само преглед · импортът е недостъпен" />}
-        </div>
-      </section>
-    </section>
-  );
-}
-
 function AdminLegacyOrders({ permissions }: AdminPageProps) {
   const [csvData, setCsvData] = useState<string | null>(null);
   const [fileName, setFileName] = useState("");
@@ -3008,289 +2791,7 @@ function AdminActivity({ permissions }: AdminPageProps) {
   );
 }
 
-async function brochurePagesFromPdf(file: File) {
-  const pdf = await getDocument({
-    data: new Uint8Array(await file.arrayBuffer()),
-  }).promise;
-  if (pdf.numPages < 1 || pdf.numPages > 16)
-    throw new Error("Брошурата трябва да съдържа между 1 и 16 страници.");
-  const pages: Array<{ dataUrl: string; fileName: string }> = [];
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-    const page = await pdf.getPage(pageNumber);
-    const baseViewport = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({
-      scale: Math.min(1.65, 1180 / baseViewport.width),
-    });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Не може да се подготви страница от PDF.");
-    await page.render({ canvas, canvasContext: context, viewport }).promise;
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.86);
-    if (dataUrl.length > 4_500_000)
-      throw new Error(
-        `Страница ${pageNumber} е прекалено голяма след обработка.`
-      );
-    pages.push({
-      dataUrl,
-      fileName: `page-${String(pageNumber).padStart(2, "0")}.jpg`,
-    });
-  }
-  return pages;
-}
 
-function AdminBrochures({ permissions }: AdminPageProps) {
-  const utils = trpc.useUtils();
-  const canReadBrochures = can(permissions, "brochures.read");
-  const canWriteBrochures = can(permissions, "brochures.write");
-  const brochures = trpc.admin.brochures.useQuery(undefined, { enabled: canReadBrochures });
-  const [title, setTitle] = useState("Промо брошура");
-  const [activateNow, setActivateNow] = useState(true);
-  const [processing, setProcessing] = useState(false);
-  const activate = trpc.admin.activateBrochure.useMutation({
-    onSuccess: async () => {
-      await Promise.all([
-        utils.admin.brochures.invalidate(),
-        utils.catalogue.brochure.invalidate(),
-        utils.admin.operations.invalidate(),
-      ]);
-      toast("Брошурата е активна на началната страница.");
-    },
-  });
-  const archive = trpc.admin.archiveBrochure.useMutation({
-    onSuccess: async () => {
-      await utils.admin.brochures.invalidate();
-      toast("Брошурата е архивирана.");
-    },
-  });
-  const upload = trpc.admin.uploadBrochure.useMutation({
-    onSuccess: async () => {
-      await utils.admin.brochures.invalidate();
-      toast("Брошурата е качена като неактивна версия.");
-    },
-    onError: error =>
-      toast(error.message || "Брошурата не можа да бъде качена."),
-  });
-  const uploadPage = trpc.admin.uploadBrochurePage.useMutation();
-  const replace = trpc.admin.replaceBrochure.useMutation({
-    onSuccess: async (_result, variables) => {
-      await Promise.all([
-        utils.admin.brochures.invalidate(),
-        utils.catalogue.brochure.invalidate(),
-        utils.admin.operations.invalidate(),
-      ]);
-      toast(
-        variables.activate === false
-          ? "Брошурата е качена като неактивна версия."
-          : "Новата брошура е активна на началната страница."
-      );
-    },
-    onError: error =>
-      toast(error.message || "Брошурата не можа да бъде заменена."),
-  });
-  async function handlePdfUpload(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file || !canWriteBrochures) return;
-    event.target.value = "";
-    if (!file) return;
-    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
-    if (!isPdf || file.size > 20 * 1024 * 1024) {
-      toast("Изберете PDF файл до 20 MB.");
-      return;
-    }
-    try {
-      setProcessing(true);
-      const pages = await brochurePagesFromPdf(file);
-      const pageUrls: string[] = [];
-      for (const page of pages) {
-        const stored = await uploadPage.mutateAsync(page);
-        pageUrls.push(stored.url);
-      }
-      replace.mutate({ title: title.trim() || "Промо брошура", pageUrls, activate: activateNow });
-    } catch (error) {
-      toast(
-        error instanceof Error
-          ? error.message
-          : "PDF файлът не може да бъде обработен."
-      );
-    } finally {
-      setProcessing(false);
-    }
-  }
-  const active = (brochures.data ?? []).find(brochure => brochure.isActive);
-  return (
-    <section className="admin-workspace">
-      <ShellHeading
-        section="БРОШУРИ"
-        title="Промоционални брошури"
-        text="Качете PDF файл, страниците му се подготвят като slideshow и избраната версия се показва на началната страница."
-        action={!canWriteBrochures ? <ReadOnlyBadge /> : undefined}
-      />
-      <section className="admin-brochure-command">
-        <div>
-          <p className="admin-kicker">АКТИВНА ВЕРСИЯ</p>
-          <h2>{active?.title ?? "Няма активна брошура"}</h2>
-          <p>
-            {active
-              ? `${active.pageCount} страници · последна промяна ${active.updatedAt ? formatDate(active.updatedAt) : "—"}`
-              : "Качете и активирайте първата брошура."}
-          </p>
-        </div>
-        {active?.pageUrls[0] && <img src={active.pageUrls[0]} alt="" />}
-      </section>
-      <section className="admin-edit-panel admin-brochure-upload">
-        <div className="admin-panel-head">
-          <div>
-            <p className="admin-kicker">НОВА ВЕРСИЯ</p>
-            <h2>Качване на PDF брошура</h2>
-          </div>
-          <span className="admin-count">до 16 страници · до 20 MB</span>
-        </div>
-        <div className="admin-form-grid">
-          <label>
-            Заглавие на брошурата
-            <input
-              value={title}
-              onChange={event => setTitle(event.target.value)}
-              disabled={!canWriteBrochures}
-              placeholder="напр. Промо брошура · септември 2026"
-            />
-          </label>
-          <label className="admin-checkbox">
-            <input
-              type="checkbox"
-              checked={activateNow}
-              disabled={!canWriteBrochures}
-              onChange={event => setActivateNow(event.target.checked)}
-            />{" "}
-            Активирай автоматично след качване
-          </label>
-        </div>
-        <div className="admin-brochure-upload-zone">
-          <FileUp size={30} />
-          <div>
-            <b>
-              {processing ||
-              uploadPage.isPending ||
-              upload.isPending ||
-              replace.isPending
-                ? "Подготовка и качване..."
-                : "Изберете PDF брошура"}
-            </b>
-            <p>
-              PDF страниците се превръщат в оптимизирани JPEG изображения и се
-              качват една по една за надеждно homepage slideshow обновяване.
-            </p>
-          </div>
-          <label className="admin-primary">
-            <FileUp size={17} /> Избери PDF
-            <input
-              type="file"
-              accept="application/pdf,.pdf"
-              onChange={handlePdfUpload}
-              disabled={
-                !canWriteBrochures ||
-                processing ||
-                uploadPage.isPending ||
-                upload.isPending ||
-                replace.isPending ||
-                activate.isPending
-              }
-            />
-          </label>
-        </div>
-        {(upload.error || replace.error || uploadPage.error) && (
-          <p className="admin-form-error">
-            {upload.error?.message ??
-              replace.error?.message ??
-              uploadPage.error?.message}
-          </p>
-        )}
-      </section>
-      <section className="admin-panel">
-        <div className="admin-panel-head">
-          <div>
-            <p className="admin-kicker">ВЕРСИИ</p>
-            <h2>История на брошурите</h2>
-          </div>
-          <span className="admin-count">
-            {brochures.data?.length ?? 0} версии
-          </span>
-        </div>
-        {brochures.isLoading ? (
-          <LoadingState />
-        ) : (
-          <div className="admin-brochure-list">
-            {(brochures.data ?? []).map((brochure: AdminBrochure) => (
-              <article
-                key={brochure.id}
-                className={brochure.isActive ? "is-active" : ""}
-              >
-                <img src={brochure.pageUrls[0]} alt="" />
-                <div>
-                  <div className="admin-brochure-record-head">
-                    <span
-                      className={`admin-status ${brochure.isActive ? "availability-in_stock" : brochure.isArchived ? "availability-out_of_stock" : "availability-on_request"}`}
-                    >
-                      {brochure.isActive
-                        ? "Активна"
-                        : brochure.isArchived
-                          ? "Архив"
-                          : "Неактивна"}
-                    </span>
-                    <small>{brochure.pageCount} страници</small>
-                  </div>
-                  <h3>{brochure.title}</h3>
-                  <p>
-                    {brochure.updatedAt
-                      ? `Променена ${formatDate(brochure.updatedAt)}`
-                      : "Нова версия"}
-                  </p>
-                  <div className="admin-brochure-actions">
-                    {brochure.sourcePdfUrl && (
-                      <a
-                        href={brochure.sourcePdfUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <Download size={15} /> PDF
-                      </a>
-                    )}
-                    {canWriteBrochures && !brochure.isActive && !brochure.isArchived && (
-                      <button
-                        type="button"
-                        className="admin-primary"
-                        disabled={activate.isPending}
-                        onClick={() => {
-                          if (canWriteBrochures) activate.mutate({ id: brochure.id });
-                        }}
-                      >
-                        <FileCheck2 size={15} /> Активирай
-                      </button>
-                    )}
-                    {canWriteBrochures && !brochure.isActive && !brochure.isArchived && (
-                      <button
-                        type="button"
-                        className="admin-text-action"
-                        disabled={archive.isPending}
-                        onClick={() => {
-                          if (canWriteBrochures) archive.mutate({ id: brochure.id });
-                        }}
-                      >
-                        <Archive size={15} /> Архивирай
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
-    </section>
-  );
-}
 
 function ActivityLine({
   activity,
@@ -3430,38 +2931,7 @@ function ContactEnquiryCard({
     </Link>
   );
 }
-function LoadingState() {
-  return (
-    <div className="admin-loading">
-      <Loader2 size={22} className="animate-spin" /> Зареждане на данни…
-    </div>
-  );
-}
-function ErrorState() {
-  return (
-    <div className="admin-error">
-      Данните не могат да бъдат заредени в момента. Обновете страницата или
-      проверете достъпа си.
-    </div>
-  );
-}
-function EmptyState({
-  icon: Icon,
-  title,
-  text,
-}: {
-  icon: typeof Archive;
-  title: string;
-  text: string;
-}) {
-  return (
-    <div className="admin-empty">
-      <Icon size={25} />
-      <h3>{title}</h3>
-      <p>{text}</p>
-    </div>
-  );
-}
+
 function emptyProductForm(categoryId: number): ProductForm {
   return {
     categoryId,
@@ -3533,7 +3003,6 @@ function AdminWorkspace({
   if (location === "/admin/categories") return <AdminCategories permissions={permissions} />;
   if (location === "/admin/orders") return <AdminOrders permissions={permissions} />;
   if (location === "/admin/enquiries") return <AdminContactEnquiries permissions={permissions} />;
-  if (location === "/admin/customers") return <AdminCustomers permissions={permissions} />;
   if (location === "/admin/legacy-orders") return <AdminLegacyOrders permissions={permissions} />;
   if (location === "/admin/activity") return <AdminActivity permissions={permissions} />;
   if (location === "/admin/users-roles") return <AdminUsersRoles />;

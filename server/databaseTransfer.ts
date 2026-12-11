@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import mysql from "mysql2/promise";
 import type { RowDataPacket } from "mysql2";
 import { ENV } from "./_core/env";
@@ -7,7 +9,6 @@ const EXPORT_HEADER = "-- JOAN DATABASE EXPORT v1";
 const MAX_IMPORT_BYTES = 50 * 1024 * 1024;
 
 type Row = RowDataPacket & Record<string, unknown>;
-type TableInfo = { name: string; rows: number; columns: string[] };
 
 function identifier(value: string) {
   return `\`${value.replace(/`/g, "``")}\``;
@@ -187,11 +188,22 @@ export async function exportDatabase() {
   }
 }
 
+/** A failed import cannot be rolled back (DROP/CREATE commit immediately), so the current database is saved first and the import is refused if that fails. */
+async function saveBackupBeforeImport() {
+  const dir = path.resolve(process.env.DB_BACKUP_DIR || "backups");
+  await mkdir(dir, { recursive: true });
+  const backup = await exportDatabase();
+  const file = path.join(dir, `pre-import-${new Date().toISOString().replace(/[:.]/g, "-")}.sql`);
+  await writeFile(file, backup.content, "utf8");
+  return file;
+}
+
 export async function importDatabase(sql: string, checksum: string, confirmReplace: boolean) {
   const statements = validateDump(sql);
   if (!confirmReplace) throw new Error("Импортът изисква изрично потвърждение за заместване на текущата база.");
   const actualChecksum = sha256(sql);
   if (actualChecksum !== checksum) throw new Error("Checksum-ът на файла се промени. Направете нов preview преди импорт.");
+  const backupFile = await saveBackupBeforeImport();
   const db = await connection();
   let executed = 0;
   try {
@@ -201,10 +213,10 @@ export async function importDatabase(sql: string, checksum: string, confirmRepla
       executed += 1;
     }
     await db.query("SET FOREIGN_KEY_CHECKS=1");
-    return { imported: true as const, executedStatements: executed, checksum: actualChecksum };
+    return { imported: true as const, executedStatements: executed, checksum: actualChecksum, backupFile };
   } catch (error) {
     await db.query("SET FOREIGN_KEY_CHECKS=1").catch(() => undefined);
-    throw new Error(`Импортът е прекъснат след ${executed} команди: ${error instanceof Error ? error.message : "неизвестна database грешка"}`);
+    throw new Error(`Импортът е прекъснат след ${executed} команди: ${error instanceof Error ? error.message : "неизвестна database грешка"}. Копие на предишната база: ${backupFile}`);
   } finally {
     await db.end();
   }

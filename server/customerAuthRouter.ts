@@ -16,8 +16,12 @@ const customerRegistrationInput = z.object({
   acceptedTerms: z.literal(true),
 }).strict();
 
-function requestAddress(request: { ip?: string; socket?: { remoteAddress?: string } }) {
-  return String(request.ip ?? request.socket?.remoteAddress ?? "unknown").slice(0, 128) || "unknown";
+/** Express is not told to trust the hosting proxy, so req.ip would be the proxy for every visitor. The proxy appends the real visitor as the LAST x-forwarded-for hop; earlier hops are client-supplied and spoofable.
+ * shortcut: assumes exactly one proxy in front; confirm the SuperHosting topology before launch. */
+export function clientAddress(request: { headers: Record<string, unknown>; ip?: string; socket?: { remoteAddress?: string } }) {
+  const header = request.headers["x-forwarded-for"];
+  const last = (Array.isArray(header) ? header[header.length - 1] : String(header ?? "")).split(",").pop()?.trim();
+  return (last || request.socket?.remoteAddress || request.ip || "unknown").slice(0, 128);
 }
 
 /**
@@ -57,7 +61,7 @@ export const additionalCustomerProcedures = {
     assertCustomerSameOrigin(ctx.req);
     const emailKey = input.email.trim().toLocaleLowerCase("en-US");
     try {
-      assertCustomerAuthRateLimit(`registration:ip:${requestAddress(ctx.req)}`);
+      assertCustomerAuthRateLimit(`registration:ip:${clientAddress(ctx.req)}`);
       assertCustomerAuthRateLimit(`registration:email:${emailKey}`);
       return await registerCustomerAccount(input, ctx.res);
     } catch (error) {

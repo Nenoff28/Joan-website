@@ -3,10 +3,10 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { canVisitAdminSection, firstAdminPath } from "../shared/permissions";
 
-const adminPage = readFileSync(
-  resolve(process.cwd(), "client/src/pages/Admin.tsx"),
-  "utf8"
-);
+// The brochure section lives in its own file but is still part of the admin console contract.
+const adminPage = ["Admin.tsx", "AdminBrochures.tsx"]
+  .map(file => readFileSync(resolve(process.cwd(), "client/src/pages", file), "utf8"))
+  .join("\n");
 const orderDetailPage = readFileSync(
   resolve(process.cwd(), "client/src/pages/AdminOrderDetail.tsx"),
   "utf8"
@@ -121,9 +121,6 @@ describe("granular administrator UI permission contract", () => {
     expect(contactDetailPage).toContain("fieldset disabled={!canWrite || update.isPending || enquiry.isDeleted}");
     expect(contactDetailPage).toContain("update.mutate({");
     expect(contactDetailPage).toContain("adminNote: comment.trim() || null");
-    expect(adminPage).toContain(
-      "if (workbookData && canImportCustomers) importer.mutate"
-    );
     expect(adminPage).toContain(
       "if (csvData && canImportLegacyOrders) importer.mutate"
     );

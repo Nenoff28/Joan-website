@@ -139,6 +139,7 @@ Media bytes are not stored in database columns. Database fields store paths/URLs
 Create and download the manifest before cutover:
 
 ```bash
+PORTABLE_SOURCE_ORIGIN=https://<site-the-media-is-downloaded-from> \
 PORTABLE_EXPORT_DIR=/secure/company/joan-export \
 node scripts/generate-portable-media-manifest.mjs
 

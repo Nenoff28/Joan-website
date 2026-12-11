@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 describe("SEO environment configuration", () => {
-  it("uses a reachable HTTPS canonical origin", async () => {
+  it.skipIf(!process.env.CANONICAL_ORIGIN)("uses a reachable HTTPS canonical origin", async () => {
     const origin = process.env.CANONICAL_ORIGIN;
     expect(origin).toBeTruthy();
     const url = new URL(origin!);

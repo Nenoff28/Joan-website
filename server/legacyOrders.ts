@@ -1,5 +1,5 @@
 import { eq, inArray } from "drizzle-orm";
-import * as XLSX from "xlsx";
+import { parse } from "csv-parse/sync";
 import { customerProfiles, legacyCustomerOrderLines, legacyCustomerOrders } from "../drizzle/schema";
 import { getDb } from "./db";
 
@@ -92,10 +92,11 @@ function readCsvRows(base64: string): CsvRow[] {
   const encoded = base64.replace(/^data:[^;]+;base64,/, "");
   const bytes = Buffer.from(encoded, "base64");
   if (!bytes.length || bytes.length > MAX_LEGACY_ORDER_IMPORT_BYTES) throw new Error("Файлът с поръчки трябва да е между 1 байт и 8 MB.");
-  const workbook = XLSX.read(bytes, { type: "buffer", raw: false, codepage: 65001, cellFormula: false, cellHTML: false, cellText: true });
-  const firstSheet = workbook.Sheets[workbook.SheetNames[0] ?? ""];
-  if (!firstSheet) throw new Error("CSV файлът с поръчки няма разпознаваем работен лист.");
-  return XLSX.utils.sheet_to_json<CsvRow>(firstSheet, { defval: "", raw: false });
+  try {
+    return parse(bytes, { columns: true, bom: true, skip_empty_lines: true, relax_column_count: true, relax_quotes: true }) as CsvRow[];
+  } catch {
+    throw new Error("CSV файлът с поръчки не може да бъде прочетен.");
+  }
 }
 
 function collectLegacyOrders(base64: string) {

@@ -193,3 +193,12 @@ Only a logo obtained from the relevant manufacturer’s official public website 
 ## Current scope
 
 The product-page logo component and data join are complete. The remaining manufacturer records require individual source verification; the existing imported logo URLs must not be represented as independently verified official sources until that review is completed.
+
+## Corrections 2026-12-11
+
+| Manufacturer | Previous asset | New asset | Reason |
+| --- | --- | --- | --- |
+| Roto | `/manus-storage/roto-official-logo_dffca1b9.svg` (Roto Frank, window and door hardware) | `/manus-storage/roto-bg-logo-supplied_8d4e1b62.png` | The catalogue's Roto products are pots, bins and canisters made by Roto BG, a different company. Logo supplied by the owner. |
+| Kraft | `/manus-storage/kraft-paints-logo.jpg` (file missing; the older `Kraft-Foods-Logo_b5870977.png` belongs to the food company) | `/manus-storage/kraft-paints-logo-supplied_3f1c2a7e.png` | KRAFT Paints logo supplied by the owner, white margins trimmed. |
+
+Applied to the local database only. Production needs the same two `catalogue_manufacturers.officialLogoUrl` updates and both media files.
