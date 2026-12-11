@@ -20,7 +20,6 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { startLogin } from "@/const";
 import { useIsMobile } from "@/hooks/useMobile";
 import {
   Archive,
@@ -120,9 +119,6 @@ export default function DashboardLayout({
           >
             Вход в Joan.bg
           </Button>
-          <Button variant="outline" onClick={() => startLogin()}>
-            Сегашен администраторски вход
-          </Button>
         </div>
       </div>
     );
@@ -183,19 +179,11 @@ function DashboardLayoutContent({
   const user = staffQuery.data;
   const utils = trpc.useUtils();
   const customerLogout = trpc.customer.logout.useMutation();
-  const legacyLogout = trpc.auth.logout.useMutation();
   const logout = async () => {
-    await Promise.all([
-      customerLogout.mutateAsync(),
-      legacyLogout.mutateAsync(),
-    ]);
-    try {
-      sessionStorage.removeItem("manus-cookie");
-    } catch {}
+    await customerLogout.mutateAsync();
     await Promise.all([
       utils.staff.me.invalidate(),
       utils.customer.me.invalidate(),
-      utils.auth.me.invalidate(),
     ]);
     setLocation("/account");
   };
@@ -204,7 +192,7 @@ function DashboardLayoutContent({
   const isCollapsed = state === "collapsed";
   const [isResizing, setIsResizing] = useState(false);
   const sidebarRef = useRef<HTMLDivElement>(null);
-  const isAdministrator = user?.source === "manus" || user?.role.slug === "admin";
+  const isAdministrator = user?.role.slug === "admin";
   const effectivePermissions = user?.role.slug === "admin" ? ALL_PERMISSIONS : (user?.permissions ?? []);
   const visibleMenuItems = menuItems.filter(item =>
     (!item.adminOnly || isAdministrator) && canVisitAdminSection(effectivePermissions, item.path)

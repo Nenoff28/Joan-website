@@ -10,6 +10,7 @@ describe("portable local export tooling", () => {
     expect(script).toContain("catalogue_brochures");
     expect(script).toContain("media-manifest.json");
     expect(script).toContain("PORTABLE_EXPORT_DIR");
+    expect(script).not.toContain("manus.space");
   });
 
   it("downloads and hashes portable media outside the web project", () => {

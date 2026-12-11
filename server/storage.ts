@@ -1,23 +1,9 @@
-// Preconfigured storage helpers for Manus WebDev templates
-// Uploads via Forge Server presigned URL to S3 (PUT direct).
-// Downloads return /manus-storage/{key} paths served via 307 redirect.
+// Uploaded files live on the app server's disk, under the static media folder served at /media/.
+// Stored URLs keep the historical /manus-storage/{key} prefix: thousands of catalogue rows use it,
+// and registerStorageProxy() + publicMediaUrl() map it to the same local files.
 
 import fs from "node:fs";
 import path from "node:path";
-import { ENV } from "./_core/env";
-
-function getForgeConfig() {
-  const forgeUrl = ENV.forgeApiUrl;
-  const forgeKey = ENV.forgeApiKey;
-
-  if (!forgeUrl || !forgeKey) {
-    throw new Error(
-      "Storage config missing: set BUILT_IN_FORGE_API_URL and BUILT_IN_FORGE_API_KEY",
-    );
-  }
-
-  return { forgeUrl: forgeUrl.replace(/\/+$/, ""), forgeKey };
-}
 
 function normalizeKey(relKey: string): string {
   return relKey.replace(/^\/+/, "");
@@ -31,94 +17,27 @@ function appendHashSuffix(relKey: string): string {
 }
 
 /**
- * Without Manus Forge (local development, self-hosting) uploads go to the static media folder that is already
- * served at /media/. Keys get an `uploads/` prefix because publicMediaUrl() rewrites catalogue/ and brochures/
+ * Keys get an `uploads/` prefix because publicMediaUrl() rewrites catalogue/ and brochures/
  * keys to pre-converted .webp files, which a raw upload does not have.
- * shortcut: files live on the app server's disk; move to object storage before running several instances or on Netlify.
+ * shortcut: files live on the app server's disk; move to object storage before running several instances.
  */
-function localUploadDir() {
+export function localUploadDir(): string | null {
   if (process.env.LOCAL_UPLOAD_DIR?.trim()) return path.resolve(process.env.LOCAL_UPLOAD_DIR.trim());
-  const candidates = process.env.NODE_ENV === "production"
-    ? [path.resolve(process.cwd(), "dist/public/media"), path.resolve("/var/task/dist/public/media")]
-    : [path.resolve(process.cwd(), "client/public/media")];
-  return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[0];
+  // Production has no default: every build empties dist/, so uploads need a folder outside it.
+  return process.env.NODE_ENV === "production" ? null : path.resolve(process.cwd(), "client/public/media");
 }
 
-async function localStoragePut(relKey: string, data: Buffer | Uint8Array | string) {
+export async function storagePut(
+  relKey: string,
+  data: Buffer | Uint8Array | string,
+  _contentType = "application/octet-stream",
+): Promise<{ key: string; url: string }> {
   const root = localUploadDir();
+  if (!root) throw new Error("Uploads are not configured: set LOCAL_UPLOAD_DIR to a persistent folder outside dist/.");
   const key = appendHashSuffix(`uploads/${normalizeKey(relKey)}`);
   const file = path.resolve(root, key);
   if (!file.startsWith(root + path.sep)) throw new Error("Invalid storage key.");
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   await fs.promises.writeFile(file, typeof data === "string" ? Buffer.from(data) : data);
   return { key, url: `/manus-storage/${key}` };
-}
-
-export async function storagePut(
-  relKey: string,
-  data: Buffer | Uint8Array | string,
-  contentType = "application/octet-stream",
-): Promise<{ key: string; url: string }> {
-  if (!ENV.forgeApiUrl || !ENV.forgeApiKey) return localStoragePut(relKey, data);
-  const { forgeUrl, forgeKey } = getForgeConfig();
-  const key = appendHashSuffix(normalizeKey(relKey));
-
-  // 1. Get presigned PUT URL from Forge
-  const presignUrl = new URL("v1/storage/presign/put", forgeUrl + "/");
-  presignUrl.searchParams.set("path", key);
-
-  const presignResp = await fetch(presignUrl, {
-    headers: { Authorization: `Bearer ${forgeKey}` },
-  });
-
-  if (!presignResp.ok) {
-    const msg = await presignResp.text().catch(() => presignResp.statusText);
-    throw new Error(`Storage presign failed (${presignResp.status}): ${msg}`);
-  }
-
-  const { url: s3Url } = (await presignResp.json()) as { url: string };
-  if (!s3Url) throw new Error("Forge returned empty presign URL");
-
-  // 2. PUT file directly to S3
-  const blob =
-    typeof data === "string"
-      ? new Blob([data], { type: contentType })
-      : new Blob([data as any], { type: contentType });
-
-  const uploadResp = await fetch(s3Url, {
-    method: "PUT",
-    headers: { "Content-Type": contentType },
-    body: blob,
-  });
-
-  if (!uploadResp.ok) {
-    throw new Error(`Storage upload to S3 failed (${uploadResp.status})`);
-  }
-
-  return { key, url: `/manus-storage/${key}` };
-}
-
-export async function storageGet(relKey: string): Promise<{ key: string; url: string }> {
-  const key = normalizeKey(relKey);
-  return { key, url: `/manus-storage/${key}` };
-}
-
-export async function storageGetSignedUrl(relKey: string): Promise<string> {
-  const { forgeUrl, forgeKey } = getForgeConfig();
-  const key = normalizeKey(relKey);
-
-  const getUrl = new URL("v1/storage/presign/get", forgeUrl + "/");
-  getUrl.searchParams.set("path", key);
-
-  const resp = await fetch(getUrl, {
-    headers: { Authorization: `Bearer ${forgeKey}` },
-  });
-
-  if (!resp.ok) {
-    const msg = await resp.text().catch(() => resp.statusText);
-    throw new Error(`Storage signed URL failed (${resp.status}): ${msg}`);
-  }
-
-  const { url } = (await resp.json()) as { url: string };
-  return url;
 }

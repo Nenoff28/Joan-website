@@ -26,7 +26,7 @@ export type StaffAccess = {
   role: { id: number | null; slug: string; name: string; isSystem: boolean };
   permissions: Permission[];
   canAccess: boolean;
-  source: "customer" | "manus";
+  source: "customer";
 };
 export function parsePermissions(json: string): Permission[] {
   try {
@@ -50,19 +50,6 @@ async function database() {
 export async function getStaffAccess(
   ctx: TrpcContext
 ): Promise<StaffAccess | null> {
-  // Compatibility bridge only for already-approved Manus administrators. Ordinary Manus users never gain rights.
-  if (ctx.user?.role === "admin")
-    return {
-      user: ctx.user,
-      id: ctx.user.id,
-      name: ctx.user.name ?? "Администратор",
-      email: ctx.user.email ?? "",
-      customerId: null,
-      role: { id: null, slug: "admin", name: "Администратор", isSystem: true },
-      permissions: [...ALL_PERMISSIONS],
-      canAccess: true,
-      source: "manus",
-    };
   const identity = await getCustomerIdentityFromRequest(ctx.req.headers.cookie);
   if (!identity) return null;
   const db = await database();

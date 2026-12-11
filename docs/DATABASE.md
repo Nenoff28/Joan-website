@@ -5,7 +5,7 @@ _Без secrets. Подробни runbook-и: `DATABASE_MIGRATION.md`, `DISASTER
 ## Източник на истината
 
 - **Schema:** `drizzle/schema.ts` — 30 таблици (каталог, категории, производители, EN преводи, промоции, AI съдържание/опашка, поръчки/заявки с история, запитвания, брошури, клиенти/адреси/credentials/токени, стари OpenCart поръчки, users, роли, admin activity).
-- **Production:** MySQL-съвместим **TiDB**, управляван от Manus. Не е в repository-то и не е достъпен локално.
+- **Production:** MySQL-съвместим **TiDB**, все още управляван от Manus до преместването на SuperHosting. Не е в repository-то и не е достъпен локално.
 - `docs/DATABASE_SCHEMA_REFERENCE.sql` е **остарял** (15 таблици) спрямо `schema.ts` (30).
 
 ## Важно за безопасността

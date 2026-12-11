@@ -12,6 +12,6 @@ describe("security response policy", () => {
     expect(policy).not.toContain("img-src 'self' data: https:");
     expect(policy).toContain("media-src 'self' https://d36hbw14aib5lz.cloudfront.net");
     expect(policy).not.toMatch(/media-src[^;]*\shttps:(?!\/\/)/);
-    expect(policy).toContain("https://manus-analytics.com");
+    expect(policy).not.toContain("manus-analytics.com");
   });
 });

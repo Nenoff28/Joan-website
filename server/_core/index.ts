@@ -4,7 +4,6 @@ import compression from "compression";
 import { createServer } from "http";
 import net from "net";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
-import { registerOAuthRoutes } from "./oauth";
 import { registerGoogleCustomerAuthRoutes } from "../googleCustomerAuth";
 import { applySecurityHeaders } from "./security";
 import { registerStorageProxy } from "./storageProxy";
@@ -12,7 +11,6 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import type { Server } from "http";
-import { startAiGenerationWorker } from "../aiContentService";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -38,7 +36,6 @@ export async function createApp(server?: Server): Promise<Express> {
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "1mb", extended: true }));
   registerStorageProxy(app);
-  registerOAuthRoutes(app);
   registerGoogleCustomerAuthRoutes(app);
   app.use("/api/trpc", createExpressMiddleware({ router: appRouter, createContext }));
   if (process.env.NODE_ENV === "development") {
@@ -62,7 +59,6 @@ export async function createProductionApp(): Promise<Express> {
 }
 
 export async function startServer() {
-  startAiGenerationWorker();
   const server = createServer();
   const app = await createApp(server);
   server.on("request", app);

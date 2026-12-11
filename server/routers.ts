@@ -2,12 +2,10 @@ import { TRPCError } from "@trpc/server";
 import { MAX_ITEM_QUANTITY } from "@shared/cart";
 import { additionalCustomerProcedures, assertCustomerSameOrigin } from "./customerAuthRouter";
 import { z } from "zod";
-import { COOKIE_NAME } from "@shared/const";
-import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { adminProcedure, publicProcedure, router } from "./_core/trpc";
+import { publicProcedure, router } from "./_core/trpc";
 import { administratorOnlyProcedure, permissionProcedure, anyPermissionProcedure } from "./permissionProcedures";
-import { checkFreeAiConnection, enqueueAiGeneration, generateAdminAiContent, getAdminAiCategories, getAdminAiContent, getAdminAiProductIds, getAdminAiQueueStatus, getAdminAiSettings, publishApprovedAiContent, restoreAiBackups, reviewAdminAiContent, reviewAdminAiContentBatch, saveAdminAiContent, saveAdminAiSettings, setAdminAiQueueStatus } from "./aiContentService";
+import { getAdminAiCategories, getAdminAiContent, getAdminAiProductIds, publishApprovedAiContent, restoreAiBackups, reviewAdminAiContent, reviewAdminAiContentBatch, saveAdminAiContent } from "./aiContentService";
 import { accessRouter, staffRouter } from "./accessRouter";
 import { productPayloadSchema } from "../shared/productValidation";
 import { categoryPayloadSchema } from "../shared/categoryValidation";
@@ -113,14 +111,6 @@ export const appRouter = router({
   }),
   staff: staffRouter,
   access: accessRouter,
-  auth: router({
-    me: publicProcedure.query((opts) => opts.ctx.user),
-    logout: publicProcedure.mutation(({ ctx }) => {
-      const cookieOptions = getSessionCookieOptions(ctx.req);
-      ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
-      return { success: true } as const;
-    }),
-  }),
   catalogue: router({
     list: publicProcedure.input(publicCatalogueLanguageInput).query(({ input }) => getPublicCatalogue(input?.language)),
     metadata: publicProcedure.input(publicCatalogueLanguageInput).query(({ input }) => getPublicCatalogueMetadata(input?.language)),
@@ -188,15 +178,8 @@ export const appRouter = router({
     databaseImportPreview: administratorOnlyProcedure().input(z.object({ sql: z.string().min(1).max(50 * 1024 * 1024) })).mutation(({ input }) => previewDatabaseImport(input.sql)),
     databaseImport: administratorOnlyProcedure().input(z.object({ sql: z.string().min(1).max(50 * 1024 * 1024), checksum: z.string().regex(/^[a-f0-9]{64}$/), confirmReplace: z.literal(true) })).mutation(({ input }) => importDatabase(input.sql, input.checksum, input.confirmReplace)),
     aiContent: administratorOnlyProcedure().input(z.object({ status: aiContentStatusSchema.optional(), confidence: aiContentConfidenceSchema.optional(), query: z.string().trim().max(160).optional(), categoryId: z.number().int().positive().optional(), availability: aiAvailabilityFilterSchema.optional(), visibility: aiVisibilityFilterSchema.optional(), sort: aiContentSortSchema.optional(), page: z.number().int().min(1).max(100000).default(1), pageSize: z.number().int().min(1).max(100).default(50) }).optional()).query(({ input }) => getAdminAiContent(input)),
-    aiSettings: administratorOnlyProcedure().query(() => getAdminAiSettings()),
-    saveAiSettings: administratorOnlyProcedure().input(z.object({ systemPrompt: z.string().trim().min(20).max(100_000), model: z.string().trim().min(2).max(160), dailyGenerationLimit: z.number().int().min(0).max(100_000) })).mutation(({ input }) => saveAdminAiSettings(input.systemPrompt, input.model, input.dailyGenerationLimit)),
-    checkFreeAiConnection: administratorOnlyProcedure().mutation(() => checkFreeAiConnection()),
-    generateAiContent: administratorOnlyProcedure().input(z.object({ productId: z.number().int().positive() })).mutation(({ input }) => generateAdminAiContent(input.productId)),
     aiCategories: administratorOnlyProcedure().input(z.object({ status: aiContentStatusSchema.optional(), confidence: aiContentConfidenceSchema.optional(), query: z.string().trim().max(160).optional(), availability: aiAvailabilityFilterSchema.optional(), visibility: aiVisibilityFilterSchema.optional() }).optional()).query(({ input }) => getAdminAiCategories(input)),
     aiProductIds: administratorOnlyProcedure().input(z.object({ status: aiContentStatusSchema.optional(), confidence: aiContentConfidenceSchema.optional(), query: z.string().trim().max(160).optional(), categoryId: z.number().int().positive().optional(), availability: aiAvailabilityFilterSchema.optional(), visibility: aiVisibilityFilterSchema.optional() }).optional()).query(({ input }) => getAdminAiProductIds(input)),
-    aiQueue: administratorOnlyProcedure().input(z.object({ batchId: z.number().int().positive().optional() }).optional()).query(({ input }) => getAdminAiQueueStatus(input?.batchId)),
-    enqueueAiGeneration: administratorOnlyProcedure().input(z.object({ productIds: z.array(z.number().int().positive()).min(1).max(10_000), autoPublish: z.boolean().optional() })).mutation(({ input, ctx }) => enqueueAiGeneration({ productIds: input.productIds, autoPublish: input.autoPublish, createdBy: ctx.user?.id ?? null })),
-    setAiQueueStatus: administratorOnlyProcedure().input(z.object({ batchId: z.number().int().positive(), status: z.enum(["paused", "queued"]) })).mutation(({ input }) => setAdminAiQueueStatus(input.batchId, input.status)),
     saveAiContent: administratorOnlyProcedure().input(z.object({
       productId: z.number().int().positive(),
       aiStatus: aiContentStatusSchema,

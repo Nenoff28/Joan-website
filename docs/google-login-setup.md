@@ -9,7 +9,7 @@
 ```text
 GOOGLE_CLIENT_ID=...
 GOOGLE_CLIENT_SECRET=...
-GOOGLE_REDIRECT_URI=https://joanredesign-gcqdscde.manus.space/api/customer/google/callback
+GOOGLE_REDIRECT_URI=https://joan.bg/api/customer/google/callback
 ```
 
 `GOOGLE_CLIENT_SECRET` не трябва да се изпраща към браузъра, да се връща от `customer.googleStatus`, да се commit-ва или да се записва в тази документация. Докато credentials липсват, `customer.googleStatus` връща `configured: false`, а бутонът в customer account е disabled.
@@ -17,7 +17,7 @@ GOOGLE_REDIRECT_URI=https://joanredesign-gcqdscde.manus.space/api/customer/googl
 Точният production callback URL е:
 
 ```text
-https://joanredesign-gcqdscde.manus.space/api/customer/google/callback
+https://joan.bg/api/customer/google/callback
 ```
 
 Добавете го едно към едно в Google Cloud Console. При migration към друг домейн сменете `GOOGLE_REDIRECT_URI` и регистрирайте новия HTTPS callback URI в Google клиента. Не се използват Host header, query параметри или непроверен client `returnURL` за конструиране на callback адрес.

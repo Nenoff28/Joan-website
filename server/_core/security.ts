@@ -14,8 +14,8 @@ export function buildContentSecurityPolicy(nonce: string) {
     "media-src 'self' https://d36hbw14aib5lz.cloudfront.net",
     "font-src 'self' data: https://fonts.gstatic.com",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    `script-src 'self' 'nonce-${nonce}' https://manus-analytics.com`,
-    "connect-src 'self' https://manus-analytics.com https://tiles.openfreemap.org",
+    `script-src 'self' 'nonce-${nonce}'`,
+    "connect-src 'self' https://tiles.openfreemap.org",
     "worker-src 'self' blob:",
     "manifest-src 'self'",
   ].join("; ");

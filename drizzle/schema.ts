@@ -1,6 +1,6 @@
 import { boolean, decimal, foreignKey, index, int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
 
-/** Manus-authenticated users. The project owner becomes an admin during authentication. */
+/** Staff identities. Each row is linked to a customer account (`joan-customer:<id>`); older rows may come from the former Manus sign-in. */
 export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
   openId: varchar("openId", { length: 64 }).notNull().unique(),
@@ -13,7 +13,7 @@ export const users = mysqlTable("users", {
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
 });
 
-/** Portable website permissions; the legacy Manus administrator remains a bootstrap identity. */
+/** Portable website permissions assigned to customer accounts. */
 export const accessRoles = mysqlTable("access_roles", {
   id: int("id").autoincrement().primaryKey(),
   slug: varchar("slug", { length: 80 }).notNull().unique(),
@@ -25,7 +25,7 @@ export const accessRoles = mysqlTable("access_roles", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
-/** Storefront customer profiles are kept separate from Manus OAuth administrator identities. */
+/** Storefront customer profiles; staff access comes from the assigned access role. */
 export const customerProfiles = mysqlTable("customer_profiles", {
   id: int("id").autoincrement().primaryKey(),
   legacyCustomerId: int("legacyCustomerId").unique(),

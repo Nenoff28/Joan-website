@@ -11,7 +11,8 @@ import {
 import { getDb } from "./db";
 
 export const GOOGLE_CUSTOMER_CALLBACK_PATH = "/api/customer/google/callback";
-export const DEFAULT_GOOGLE_REDIRECT_URI = "https://joanredesign-gcqdscde.manus.space/api/customer/google/callback";
+// Local development default; production sets GOOGLE_REDIRECT_URI to its own HTTPS callback.
+export const DEFAULT_GOOGLE_REDIRECT_URI = "http://localhost:3000/api/customer/google/callback";
 export const GOOGLE_CUSTOMER_SCOPES = ["openid", "email", "profile"] as const;
 export const GOOGLE_STATE_COOKIE = "__Host-joan_customer_google_state";
 
@@ -99,7 +100,8 @@ export function getGoogleCustomerAuthConfig(): GoogleCustomerAuthConfig {
   const clientId = (process.env.GOOGLE_CLIENT_ID ?? "").trim();
   const clientSecret = (process.env.GOOGLE_CLIENT_SECRET ?? "").trim();
   const configuredRedirect = (process.env.GOOGLE_REDIRECT_URI ?? "").trim();
-  const redirectUri = configuredRedirect || DEFAULT_GOOGLE_REDIRECT_URI;
+  // Production must name its own HTTPS callback; the localhost default would send customers to their own machine.
+  const redirectUri = configuredRedirect || (process.env.NODE_ENV === "production" ? "" : DEFAULT_GOOGLE_REDIRECT_URI);
   return {
     clientId,
     clientSecret,

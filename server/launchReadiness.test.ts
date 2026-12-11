@@ -40,9 +40,9 @@ describe("launch readiness SEO and privacy regressions", () => {
     expect(consent).not.toContain('className="cookie-settings-trigger"');
   });
 
-  it("keeps contact enquiries persistent and sends an owner notification", () => {
+  it("keeps contact enquiries persistent without the removed Manus owner notification", () => {
     expect(catalogueService).toContain("tx.insert(contactEnquiries)");
-    expect(catalogueService).toContain("await notifyOwner({ title:");
+    expect(catalogueService).not.toContain("notifyOwner");
   });
 
   it("keeps the custom 404 useful and gives all keyboard users a visible focus indicator", () => {

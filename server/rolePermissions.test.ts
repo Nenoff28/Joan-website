@@ -107,13 +107,13 @@ function userFixture(id = 41): User {
   };
 }
 
-function manusAdmin(): User {
+function legacyAdminUser(): User {
   return {
     ...userFixture(1),
-    openId: "manus-admin-fixture",
-    name: "Legacy Manus administrator",
+    openId: "legacy-admin-fixture",
+    name: "Legacy administrator",
     email: "admin@example.com",
-    loginMethod: "manus",
+    loginMethod: "legacy",
     role: "admin",
   };
 }
@@ -295,12 +295,11 @@ describe("staff access resolution", () => {
     await expect(caller.admin.orders()).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
-  it("keeps the legacy Manus administrator compatibility bridge with all permissions", async () => {
-    const caller = appRouter.createCaller(contextFor(manusAdmin()));
-    fixtures.catalogueService.getAdminProducts.mockResolvedValueOnce({ products: ["legacy-admin-visible"] });
-    const access = await caller.staff.me();
-    expect(access).toMatchObject({ source: "manus", canAccess: true, permissions: ALL_PERMISSIONS });
-    await expect(caller.admin.products()).resolves.toEqual({ products: ["legacy-admin-visible"] });
+  it("gives no staff access to a session user with role admin but no customer account", async () => {
+    fixtures.identity = null;
+    const caller = appRouter.createCaller(contextFor(legacyAdminUser()));
+    await expect(caller.staff.me()).resolves.toBeNull();
+    await expect(caller.admin.products()).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("gives the customer-backed system admin the current permission set", async () => {
@@ -411,7 +410,9 @@ describe("mapped admin tRPC permission procedures", () => {
   });
 
   it("rejects an invalid permission at the access-router input boundary", async () => {
-    const caller = appRouter.createCaller(contextFor(manusAdmin()));
+    configureCustomerRole("admin", []);
+    fixtures.roleRows[0].isSystem = true;
+    const caller = appRouter.createCaller(contextFor(null));
     await expect(caller.access.saveRole({
       slug: "invalid-permission-role",
       name: "Invalid permission role",
@@ -421,7 +422,9 @@ describe("mapped admin tRPC permission procedures", () => {
   });
 
   it("rejects a mutation from an unrelated origin before role persistence", async () => {
-    const caller = appRouter.createCaller(contextFor(manusAdmin(), { origin: "https://evil.example", host: "joan.example" }));
+    configureCustomerRole("admin", []);
+    fixtures.roleRows[0].isSystem = true;
+    const caller = appRouter.createCaller(contextFor(null, { origin: "https://evil.example", host: "joan.example" }));
     await expect(caller.access.saveRole({
       slug: "origin-check-role",
       name: "Origin check role",

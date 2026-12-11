@@ -236,7 +236,7 @@ type StaffPermissionState = {
   permissions: readonly string[];
   canAccess: boolean;
   role: { slug: string };
-  source: "customer" | "manus";
+  source: "customer";
 };
 type AdminPageProps = Pick<StaffPermissionState, "permissions">;
 
@@ -3518,7 +3518,7 @@ function AdminWorkspace({
   if (redirectPath) {
     return <AccessDeniedState text="Пренасочване към първата разрешена секция…" />;
   }
-  if ((location === "/admin/ai-content" || location === "/admin/manual-content" || location === "/admin/database") && staff?.role.slug !== "admin" && staff?.source !== "manus") {
+  if ((location === "/admin/ai-content" || location === "/admin/manual-content" || location === "/admin/database") && staff?.role.slug !== "admin") {
     return <AccessDeniedState text="Тази секция е достъпна само за администратор." />;
   }
   if (!canVisitAdminSection(permissions, location)) {

@@ -52,8 +52,6 @@ async function canonicalProductRedirect(req: Request, res: Response) {
 export async function setupVite(app: Express, server: Server) {
   const { default: viteConfig } = await import("../../vite.config");
   const vite = await createViteServer({ ...viteConfig, configFile: false, server: { middlewareMode: true, hmr: { server }, allowedHosts: true }, appType: "custom" });
-  // Vite notices files added to public/ only after its watcher fires; serve fresh admin uploads immediately.
-  app.use("/media/uploads", express.static(path.resolve(import.meta.dirname, "../..", "client", "public", "media", "uploads"), { fallthrough: true }));
   app.get("/cart", (_req, res) => res.redirect(301, "/checkout"));
   app.use(vite.middlewares);
   app.use("*", async (req, res, next) => {

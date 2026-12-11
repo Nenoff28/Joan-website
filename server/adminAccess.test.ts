@@ -9,7 +9,7 @@ function contextFor(role: "admin" | "user" | null): TrpcContext {
       openId: `test-${role}`,
       email: "operator@example.com",
       name: "Test operator",
-      loginMethod: "manus",
+      loginMethod: "legacy",
       role,
       createdAt: new Date(),
       updatedAt: new Date(),

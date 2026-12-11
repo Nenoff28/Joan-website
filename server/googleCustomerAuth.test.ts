@@ -32,7 +32,23 @@ describe("Google customer OIDC configuration", () => {
     expect(isSafeGoogleRedirectUri(DEFAULT_GOOGLE_REDIRECT_URI)).toBe(true);
     expect(isSafeGoogleRedirectUri("https://evil.example/callback")).toBe(false);
     expect(isSafeGoogleRedirectUri(`${DEFAULT_GOOGLE_REDIRECT_URI}?next=https://evil.example`)).toBe(false);
-    expect(isSafeGoogleRedirectUri("https://user:pass@joanredesign-gcqdscde.manus.space/api/customer/google/callback")).toBe(false);
+    expect(isSafeGoogleRedirectUri("https://user:pass@joan.bg/api/customer/google/callback")).toBe(false);
+    expect(DEFAULT_GOOGLE_REDIRECT_URI).toBe("http://localhost:3000/api/customer/google/callback");
+  });
+
+  it("stays unconfigured in production when GOOGLE_REDIRECT_URI is not set, instead of using the localhost callback", () => {
+    const saved = { env: process.env.NODE_ENV, id: process.env.GOOGLE_CLIENT_ID, secret: process.env.GOOGLE_CLIENT_SECRET, redirect: process.env.GOOGLE_REDIRECT_URI };
+    try {
+      process.env.NODE_ENV = "production";
+      process.env.GOOGLE_CLIENT_ID = "client-id";
+      process.env.GOOGLE_CLIENT_SECRET = "client-secret";
+      delete process.env.GOOGLE_REDIRECT_URI;
+      expect(getGoogleCustomerAuthConfig().configured).toBe(false);
+    } finally {
+      for (const [key, value] of [["NODE_ENV", saved.env], ["GOOGLE_CLIENT_ID", saved.id], ["GOOGLE_CLIENT_SECRET", saved.secret], ["GOOGLE_REDIRECT_URI", saved.redirect]] as const) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
   });
 
   it("creates a short-lived signed HttpOnly state cookie and S256 authorization request", async () => {

@@ -109,13 +109,10 @@ temp/
 # Webdev artifacts (checkpoint zips, migrations, etc.)
 .webdev/
 
-# Manus version file (auto-generated, not part of source)
-client/public/__manus__/version.json
 .project-config.json
 
-# Local tool outputs (Graphify knowledge graph, Manus Vite debug collector)
+# Local tool outputs (Graphify knowledge graph)
 graphify-out/
-.manus-logs/
 
 # MemPalace per-project files (issue #185)
 mempalace.yaml
@@ -127,7 +124,7 @@ test-results/
 playwright-report/
 mempalace.yaml
 
-# Local admin uploads when Manus Forge storage is not configured
+# Local admin uploads (media stored on the app server disk)
 client/public/media/uploads/
 
 # Impeccable critique snapshots and caches
@@ -135,3 +132,6 @@ client/public/media/uploads/
 
 # Superpowers plan workspaces (ledgers, briefs)
 .superpowers/
+
+# Catalogue AI team working files (local batches, reports)
+.catalog-work/

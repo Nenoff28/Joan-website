@@ -41,11 +41,22 @@ const service = vi.hoisted(() => ({
 
 vi.mock("./catalogueService", () => service);
 
+// A signed-in customer account with the system admin role (staff user id 17).
+vi.mock("./accessControl", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./accessControl")>();
+  const { ALL_PERMISSIONS } = await import("../shared/permissions");
+  const user = { id: 17, openId: "joan-customer:5", name: "Admin", email: "admin@example.com", loginMethod: "joan-customer", role: "user" as const, createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() };
+  return {
+    ...actual,
+    getStaffAccess: vi.fn(async () => ({ user, id: 17, name: "Admin", email: "admin@example.com", customerId: 5, role: { id: 1, slug: "admin", name: "Администратор", isSystem: true }, permissions: [...ALL_PERMISSIONS], canAccess: true, source: "customer" as const })),
+  };
+});
+
 import { appRouter } from "./routers";
 
 function adminContext(): TrpcContext {
   return {
-    user: { id: 17, openId: "admin-test", name: "Admin", email: "admin@example.com", loginMethod: "manus", role: "admin", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() },
+    user: null,
     req: { protocol: "https", headers: {} } as TrpcContext["req"],
     res: { clearCookie: () => undefined } as TrpcContext["res"],
   };

@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "joan-dev",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["node_modules/tsx/dist/cli.mjs", "watch", "server/index.ts"],
+      "env": { "NODE_ENV": "development" },
+      "port": 3000
+    }
+  ]
+}

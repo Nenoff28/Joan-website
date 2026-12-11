@@ -4,7 +4,7 @@ _Проверено от кода на 2026-11-17. Бройките за product
 
 ## Какво представлява
 
-Full-stack TypeScript приложение (package `joan-bg-redesign`), създадено в Manus WebDev: React 19 SSR storefront + админ панел + Express/tRPC API върху MySQL-съвместима база (TiDB в Manus).
+Full-stack TypeScript приложение (package `joan-bg-redesign`), първоначално създадено в Manus WebDev: React 19 SSR storefront + админ панел + Express/tRPC API върху MySQL-съвместима база. От 2026-12-07 Manus и Netlify не се ползват; работи се само локално, а хостингът ще е SuperHosting.
 
 ## Функционалности (статус)
 
@@ -15,12 +15,12 @@ Full-stack TypeScript приложение (package `joan-bg-redesign`), съз�
 | BG/EN език | ✔ В кода | `catalogue_*_english` таблици, `LanguageContext` |
 | Количка, любими | ✔ В кода | Клиентски контексти (`CartContext`, `FavoritesContext`) |
 | Checkout | ✔ В кода | **Без онлайн плащане** — създава `order_requests` (заявка), с опция за фактура (ЕИК/МОЛ) |
-| Контактна форма | ✔ В кода | `contact_enquiries` + известие към собственика чрез Manus Forge |
+| Контактна форма | ✔ В кода | `contact_enquiries`; известието през Manus е премахнато (имейл известия — след SuperHosting) |
 | Клиентски профили | ✔ В кода | Собствени scrypt пароли, активиране с токен, Google OAuth (опционално) |
-| Админ панел `/admin` | ⚠ Не работи локално | Вход само през **Manus OAuth** |
+| Админ панел `/admin` | ✔ В кода | Вход с имейл и парола на клиентски профил със служебна роля; първи админ — `scripts/bootstrap-admin.mts` |
 | Админ: продукти, наличности, промоции, категории, брошури, поръчки, запитвания, роли/права, импорт на клиенти/стари поръчки, експорт/импорт на база | ✔ В кода | Права в `shared/permissions.ts`, роли в `access_roles` |
-| AI генериране на съдържание | ⚠ Само в Manus | Ползва Manus Forge LLM; background worker на всеки 5 s |
-| Качване на изображения/брошури | ⚠ Само в Manus | `storagePut` изисква Forge storage |
+| AI съдържание | ✔ Само преглед | Генерирането (Manus LLM) е премахнато; вече генерираните текстове се преглеждат и публикуват |
+| Качване на изображения/брошури | ✔ В кода | Записват се на диска на сървъра (`media/uploads/`), URL-ите остават `/manus-storage/...` |
 | SEO: SSR, canonical, JSON-LD, `robots.txt`, `sitemap.xml` | ✔ В кода | `robots`/`sitemap` се регистрират само в production режим |
 | Zeron/ERP синхронизация | ❌ Липсва | Само документи/шаблони за бъдеща интеграция |
 
@@ -30,4 +30,4 @@ Full-stack TypeScript приложение (package `joan-bg-redesign`), съз�
 
 ## Хостинг
 
-Подготвени са конфигурации за **Netlify** (`netlify.toml`, `netlify/functions/server.ts`) и runbook-и за **SuperHosting/self-hosted** (`docs/superhosting-*`, `PRODUCTION_DEPLOYMENT.md`). Кой хостинг е активен в момента не може да се установи от кода.
+Хостингът ще е **SuperHosting** (`docs/superhosting-*`, `PRODUCTION_DEPLOYMENT.md`). Netlify конфигурацията е премахната на 2026-12-07.

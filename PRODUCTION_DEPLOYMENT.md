@@ -1,5 +1,12 @@
 # Joan.bg — Production Deployment Guide извън Manus
 
+> **Статус 2026-12-07:** кодът вече не зависи от Manus и Netlify — Manus OAuth, Forge storage/LLM/известия/карти, Manus dev инструментите и Netlify са премахнати; качването е на локален диск, админите влизат с имейл и парола. Таблиците по-долу за тези услуги описват предишното състояние. Остава преместването на данните и медиите от Manus към SuperHosting.
+>
+> **Задължително преди go-live (след махането на Manus):**
+> 1. На целевата база пуснете `scripts/bootstrap-admin.mts` за клиентския акаунт на собственика и проверете, че влиза в `/admin` — Manus-only админите вече нямат достъп.
+> 2. Свалете всички `/manus-storage/` ключове от базата (`scripts/generate-portable-media-manifest.mjs` с `PORTABLE_SOURCE_ORIGIN`, после `scripts/download-portable-media.mjs`) в media папката и проверете, че няма 404 — Forge fallback вече няма.
+> 3. Задайте `LOCAL_UPLOAD_DIR` (папка извън `dist/`) и `GOOGLE_REDIRECT_URI` (HTTPS callback на домейна); без тях качването и Google входът са изключени.
+
 **Статус на документа:** технически точен към последния проверен production snapshot. Той описва как приложението се премества към собствен сървър, без промяна на schema-та, product ID, SKU, цени или product data. Не изпълнявайте DNS cutover, докато не завършите `DATABASE_MIGRATION.md` и `DISASTER_RECOVERY.md`.
 
 > **Критично:** текущият SuperPro shared server няма инсталиран Node.js runtime. Проектът **не може** да бъде качен само в `public_html`. Нужен е Node 22+ сървър, reverse proxy и MySQL 8. Стандартен PHP/OpenCart hosting не е съвместим.

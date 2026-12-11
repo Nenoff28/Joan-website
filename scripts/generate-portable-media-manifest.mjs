@@ -6,10 +6,11 @@ import mysql from "mysql2/promise";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const exportRoot = path.resolve(process.env.PORTABLE_EXPORT_DIR || "/home/ubuntu/joan-portable-export");
-const sourceOrigin = (process.env.PORTABLE_SOURCE_ORIGIN || "https://joanredesign-gcqdscde.manus.space").replace(/\/+$/, "");
+const sourceOrigin = (process.env.PORTABLE_SOURCE_ORIGIN || "").replace(/\/+$/, "");
 const databaseUrl = process.env.DATABASE_URL;
 
 if (!databaseUrl) throw new Error("DATABASE_URL is required to generate a portable media manifest.");
+if (!sourceOrigin) throw new Error("PORTABLE_SOURCE_ORIGIN is required: the site the media files are downloaded from.");
 
 const connection = await mysql.createConnection(databaseUrl);
 const records = [];

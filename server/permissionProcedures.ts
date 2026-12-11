@@ -66,7 +66,7 @@ export function permissionProcedure(permission: Permission) {
 export function administratorOnlyProcedure() {
   return publicProcedure.use(async ({ ctx, next, type }) => {
     const staff = await getStaffAccess(ctx);
-    if (!staff?.canAccess || (staff.source !== "manus" && staff.role.slug !== "admin")) {
+    if (!staff?.canAccess || staff.role.slug !== "admin") {
       throw new TRPCError({ code: "FORBIDDEN", message: "Тази секция е достъпна само за администратор." });
     }
     if (type === "mutation" && !isTrustedMutationOrigin(ctx.req)) {
