@@ -380,26 +380,34 @@ const nonPaintColourProductTokens = /(?:^|\s)(?:четк|валяк|шпатул
 const paintProductTokens = /(?:^|\s)(?:боя|бои|лак|лаков|латекс|мазил|фасаген|грунд|емайллак|спрей|байц|покритие|лазур|база)(?=\s|$)/i;
 
 function normalizedPaintText(value: string) {
-  return value.toLocaleLowerCase("bg-BG").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
+  // Keep the breve (U+0306) so "й" survives: "кайсия" must still match the colour list.
+  return value.toLocaleLowerCase("bg-BG").normalize("NFD").replace(/[\u0300-\u0305\u0307-\u036f]/g, "").normalize("NFC").replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
 }
 
+// The unit must end the word: in "CL 24 ЛИЧИ" the "Л" starts a colour, it is not litres.
+const paintQuantitySource = String.raw`\b\d+(?:[.,]\d+)?\s*(?:мл|ml|л|l|кг|kg|гр|g|г)\.?(?![a-zа-я\d])`;
+const paintQuantityPattern = new RegExp(paintQuantitySource, "i");
+const paintQuantityPatternAll = new RegExp(paintQuantitySource, "gi");
+
 function paintQuantityToken(name: string) {
-  return name.match(/\b\d+(?:[.,]\d+)?\s*(?:мл|ml|л|l|кг|kg|гр|g)\.?/i)?.[0]?.replace(/\s+/g, "").replace(",", ".").replace(/\.$/, "").toLocaleLowerCase("bg-BG") ?? "";
+  return name.match(paintQuantityPattern)?.[0]?.replace(/\s+/g, "").replace(",", ".").replace(/\.$/, "").toLocaleLowerCase("bg-BG") ?? "";
 }
 
 function paintQuantityLabel(name: string) {
-  return name.match(/\b\d+(?:[.,]\d+)?\s*(?:мл|ml|л|l|кг|kg|гр|g)\.?/i)?.[0]?.replace(/\.$/, "").trim() ?? null;
+  return name.match(paintQuantityPattern)?.[0]?.replace(/\.$/, "").trim() ?? null;
 }
 
+const paintShadePrefixes = new Set(["тъмно", "светло", "млечно"]);
+
 function paintColourLabel(name: string) {
-  const normalized = normalizedPaintText(name).replace(/\b\d+(?:[.,]\d+)?\s*(?:мл|ml|л|l|кг|kg|гр|g)\.?/i, "").trim();
+  const normalized = normalizedPaintText(name).replace(paintQuantityPattern, "").trim();
   const ral = normalized.match(/\bral\s*\d{3,4}\b/i)?.[0];
   const phrase = [...paintColourPhrases].sort((left, right) => right.length - left.length).find((candidate) => new RegExp(`(?:^|\\s)${candidate.split(" ").join("\\s+")}(?=\\s|$)`, "i").test(normalized));
   if (phrase) return phrase;
   const words = normalized.split(/\s+/).filter(Boolean);
   const candidateIndex = words.reduce((lastIndex, word, index) => paintColourWords.has(word.replace(/[.,]/g, "")) ? index : lastIndex, -1);
   if (candidateIndex >= 0) {
-    const prefix = words[candidateIndex - 1] === "тъмно" || words[candidateIndex - 1] === "светло" ? words[candidateIndex - 1] : null;
+    const prefix = paintShadePrefixes.has(words[candidateIndex - 1]) ? words[candidateIndex - 1] : null;
     return prefix ? `${prefix} ${words[candidateIndex]}` : words[candidateIndex];
   }
   return ral ? ral.replace(/\s+/g, " ") : null;
@@ -414,7 +422,8 @@ function stripPaintColourTokens(value: string) {
     const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     stripped = stripped.replace(new RegExp(`(?:^|\\s)${escaped}(?=\\s|$)`, "gi"), " ");
   }
-  return stripped.replace(/\s+/g, " ").trim();
+  // "Светло Зелена" and "Млечно сива" are shades of the same product line, not another model.
+  return stripped.split(/\s+/).filter((word) => word && !paintShadePrefixes.has(word)).join(" ");
 }
 
 export function derivePaintVariantGroup(product: { name: string; brand?: string | null; categoryName?: string | null; colorName?: string | null }) {
@@ -426,11 +435,13 @@ export function derivePaintVariantGroup(product: { name: string; brand?: string 
   if (!product.colorName?.trim() && (!paintProductTokens.test(product.name) || nonPaintColourProductTokens.test(product.name))) return null;
   const colorLabel = product.colorName?.trim() || paintColourLabel(product.name);
   if (!colorLabel) return null;
-  let normalizedName = stripPaintColourTokens(normalizedPaintText(product.name).replace(/\b\d+(?:[.,]\d+)?\s*(?:мл|ml|л|l|кг|kg|гр|g)\.?/i, ""));
+  let normalizedName = stripPaintColourTokens(normalizedPaintText(product.name).replace(paintQuantityPattern, ""));
   if (product.colorName?.trim()) {
     const manualColor = normalizedPaintText(product.colorName).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     normalizedName = normalizedName.replace(new RegExp(`(?:^|\\s)${manualColor}(?=\\s|$)`, "i"), " ").replace(/\s+/g, " ").trim();
   }
+  // Leftover separators ("0.650 - ЛЕКО" vs "0.650-ЛЕКО") must not split one model into two groups.
+  normalizedName = normalizedName.replace(/[^a-zа-яё0-9]+/g, " ").trim();
   if (!normalizedName) return null;
   // Some spray/paint catalogues omit the pack size from the title. Keep those
   // products groupable while still separating explicitly different sizes.
@@ -443,7 +454,7 @@ export function paintVariantLabel(name: string) {
 }
 
 function paintVariantQualifier(name: string) {
-  const withoutSize = name.replace(/\b\d+(?:[.,]\d+)?\s*(?:мл|ml|л|l|кг|kg|гр|g)\.?/gi, " ");
+  const withoutSize = name.replace(paintQuantityPatternAll, " ");
   const ral = withoutSize.match(/\bral\s*\d{3,4}\b/i)?.[0]?.replace(/\s+/g, " ");
   if (ral) return ral.toUpperCase();
   const numericCode = withoutSize.match(/\b\d+(?:[.,]\d+)?\b/)?.[0];

@@ -44,6 +44,26 @@ describe("paint color variants", () => {
     expect(whitePrimer).toBeTruthy();
   });
 
+  it("groups real catalogue names that differ only by unit spelling, punctuation or colour shade", () => {
+    const paint = (name: string, brand: string) => derivePaintVariantGroup({ name, brand, categoryName: "Бои, Лакове, Мазилки" });
+    // A colour starting with "л" must not be read as litres ("24 ЛИЧИ" is not "24 л").
+    const cream = paint("Латекс CL 01 КРЕМ 1,5кг.", "Kittfort");
+    expect(paint("Латекс CL 24 ЛИЧИ 4кг", "Kittfort")).toBe(cream);
+    expect(paint("Латекс CL 07 КАЙСИЯ 1,5кг.", "Kittfort")).toBe(cream);
+    expect(paintVariantLabel("Латекс CL 24 ЛИЧИ 4кг")).toBe("личи");
+    expect(paintVariantLabel("Латекс CL 07 КАЙСИЯ 1,5кг.")).toBe("кайсия");
+
+    const sibel = paint("Боя СИБЕЛ екстра Бяла 0.700гр.", "Нинахим");
+    expect(paint("Боя СИБЕЛ екстра Кафява 0.700г", "Нинахим")).toBe(sibel);
+    expect(paint("Боя СИБЕЛ екстра Светло Зелена 0.700г", "Нинахим")).toBe(sibel);
+    expect(paint("Боя СИБЕЛ екстра Млечно сива 0.700кг.", "Нинахим")).toBe(sibel);
+    expect(paintVariantLabel("Боя СИБЕЛ екстра Млечно сива 0.700кг.")).toBe("млечно сива");
+
+    expect(paint("Лазурен лак Венге 0.650 - ЛЕКО", "ЛЕКО")).toBe(paint("Лазурен лак Дъб 0.650-ЛЕКО", "ЛЕКО"));
+    expect(paint("Акрилатна боя за пчелни кошери Марсел - Оранжева", "Нинахим")).toBe(paint("Акрилатна боя за пчелни кошери Марсел  Жълта", "Нинахим"));
+    expect(paint("Лак Активлазур 3в1 златен дъб - 0.75л.", "Kittfort")).toBe(paint("Лак Активлазур 3в1 орех 0.75л.", "Kittfort"));
+  });
+
   it("prefers the descriptive color over a RAL code in the visible label", () => {
     expect(paintVariantLabel("Боя Мефисто RAL5015 синя 0,650мл. - Оргахим")).toBe("синя");
     expect(paintVariantLabel("Боя ЛЕКО RAL 9005 Черна 650мл.")).toBe("черна");
