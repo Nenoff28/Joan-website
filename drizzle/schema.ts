@@ -1,4 +1,4 @@
-import { boolean, decimal, foreignKey, index, int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { boolean, date, datetime, decimal, foreignKey, index, int, mysqlEnum, mysqlTable, text, timestamp, unique, varchar } from "drizzle-orm/mysql-core";
 
 /** Staff identities. Each row is linked to a customer account (`joan-customer:<id>`); older rows may come from the former Manus sign-in. */
 export const users = mysqlTable("users", {
@@ -495,6 +495,106 @@ export const adminActivities = mysqlTable("admin_activities", {
   metadataJson: text("metadataJson").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, (table) => [index("admin_activities_created_idx").on(table.createdAt)]);
+
+const timestamps = () => ({
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** Courier integration switches. No secrets: credentials live only in environment variables. */
+export const integrationSettings = mysqlTable("integration_settings", {
+  id: int("id").autoincrement().primaryKey(),
+  provider: varchar("provider", { length: 32 }).notNull().unique(),
+  enabled: boolean("enabled").default(false).notNull(),
+  mode: mysqlEnum("mode", ["test", "live"]).default("test").notNull(),
+  configJson: text("configJson").notNull(),
+  lastSuccessAt: timestamp("lastSuccessAt"),
+  lastErrorAt: timestamp("lastErrorAt"),
+  lastErrorMessage: varchar("lastErrorMessage", { length: 500 }),
+  ...timestamps(),
+});
+
+/** Journal of calls to external providers: no passwords and no request bodies. */
+export const integrationOperations = mysqlTable("integration_operations", {
+  id: int("id").autoincrement().primaryKey(),
+  provider: varchar("provider", { length: 32 }).notNull(),
+  operation: varchar("operation", { length: 64 }).notNull(),
+  isTest: boolean("isTest").notNull(),
+  ok: boolean("ok").notNull(),
+  durationMs: int("durationMs").notNull(),
+  httpStatus: int("httpStatus"),
+  errorCode: varchar("errorCode", { length: 64 }),
+  errorMessage: varchar("errorMessage", { length: 500 }),
+  orderRequestId: int("orderRequestId"),
+  actorId: int("actorId"),
+  ...timestamps(),
+}, (table) => [index("integration_operations_provider_created_idx").on(table.provider, table.createdAt)]);
+
+/** Transport data per product, kept apart from the catalogue. Null means unknown and never a guess. */
+export const productLogistics = mysqlTable("product_logistics", {
+  id: int("id").autoincrement().primaryKey(),
+  productId: int("productId").notNull().unique().references(() => catalogueProducts.id),
+  weightKg: decimal("weightKg", { precision: 10, scale: 3 }),
+  lengthCm: decimal("lengthCm", { precision: 8, scale: 1 }),
+  widthCm: decimal("widthCm", { precision: 8, scale: 1 }),
+  heightCm: decimal("heightCm", { precision: 8, scale: 1 }),
+  unit: varchar("unit", { length: 16 }),
+  packQuantity: decimal("packQuantity", { precision: 10, scale: 3 }),
+  palletQuantity: decimal("palletQuantity", { precision: 10, scale: 3 }),
+  fragile: boolean("fragile").default(false).notNull(),
+  oversized: boolean("oversized").default(false).notNull(),
+  restricted: boolean("restricted").default(false).notNull(),
+  verifiedAt: timestamp("verifiedAt"),
+  verifiedBy: int("verifiedBy"),
+  ...timestamps(),
+});
+
+/** Confirmed delivery choice and price for an order request. */
+export const orderShipping = mysqlTable("order_shipping", {
+  id: int("id").autoincrement().primaryKey(),
+  orderRequestId: int("orderRequestId").notNull().unique().references(() => orderRequests.id),
+  provider: varchar("provider", { length: 32 }),
+  serviceId: int("serviceId"),
+  deliveryType: mysqlEnum("deliveryType", ["address", "office", "locker", "pickup", "quote_pending"]).notNull(),
+  officeCode: varchar("officeCode", { length: 32 }),
+  addressJson: text("addressJson"),
+  quoteAmountEur: decimal("quoteAmountEur", { precision: 10, scale: 2 }),
+  quoteDeadline: datetime("quoteDeadline"),
+  payer: mysqlEnum("payer", ["recipient", "sender"]),
+  codAmountEur: decimal("codAmountEur", { precision: 10, scale: 2 }),
+  parcelsJson: text("parcelsJson").notNull(),
+  status: mysqlEnum("status", ["needs_review", "quoted", "confirmed"]).notNull(),
+  isTest: boolean("isTest").notNull(),
+  ...timestamps(),
+});
+
+/** One row per waybill attempt; the unique idempotencyKey (the request number) prevents duplicates. */
+export const shipments = mysqlTable("shipments", {
+  id: int("id").autoincrement().primaryKey(),
+  orderShippingId: int("orderShippingId").notNull().references(() => orderShipping.id),
+  provider: varchar("provider", { length: 32 }).notNull(),
+  idempotencyKey: varchar("idempotencyKey", { length: 64 }).notNull().unique(),
+  state: mysqlEnum("state", ["creating", "unknown", "created", "cancelled", "failed"]).notNull(),
+  shipmentNumber: varchar("shipmentNumber", { length: 32 }),
+  parcelNumbersJson: text("parcelNumbersJson"),
+  priceEur: decimal("priceEur", { precision: 10, scale: 2 }),
+  pickupDate: date("pickupDate", { mode: "string" }),
+  deliveryDeadline: datetime("deliveryDeadline"),
+  isTest: boolean("isTest").notNull(),
+  createdBy: int("createdBy").notNull(),
+  cancelledAt: timestamp("cancelledAt"),
+  ...timestamps(),
+});
+
+export const shipmentEvents = mysqlTable("shipment_events", {
+  id: int("id").autoincrement().primaryKey(),
+  shipmentId: int("shipmentId").notNull().references(() => shipments.id),
+  code: varchar("code", { length: 32 }).notNull(),
+  label: varchar("label", { length: 255 }).notNull(),
+  place: varchar("place", { length: 160 }),
+  occurredAt: datetime("occurredAt").notNull(),
+  ...timestamps(),
+}, (table) => [unique("shipment_events_unique").on(table.shipmentId, table.occurredAt, table.code)]);
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
