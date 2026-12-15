@@ -40,9 +40,11 @@ export function CourierOfficePicker({ selected, onChange }: Props) {
     byKey.current = new Map(all.map((office) => [keyOf(office), office]));
   }, [all]);
 
-  const quote = trpc.shipping.quote.useQuery(selected ? { courier: selected.courier, officeCode: selected.code } : { courier: "econt", officeCode: "-" }, { enabled: Boolean(selected), staleTime: 15 * 60_000, retry: false });
+  // Econt still shows an indicative price for a fixed 2 kg parcel. Speedy is priced from the cart by the checkout (signed server quote), never here.
+  const econtSelected = selected?.courier === "econt";
+  const quote = trpc.shipping.estimate.useQuery({ courier: "econt", officeCode: selected?.code ?? "-" }, { enabled: econtSelected, staleTime: 15 * 60_000, retry: false });
   useEffect(() => {
-    if (selected && quote.data && !quote.isFetching) onChange(selected, quote.data.priceEur);
+    if (selected && econtSelected && quote.data && !quote.isFetching) onChange(selected, quote.data.priceEur);
     // onChange is a parent setter; re-running on its identity would loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quote.data, quote.isFetching]);
@@ -118,7 +120,7 @@ export function CourierOfficePicker({ selected, onChange }: Props) {
 
   if (offices.isSuccess && all.length === 0) return <p className="courier-unavailable">Изборът на офис временно не е наличен. Изберете доставка до адрес или вземане от магазина.</p>;
 
-  const priceText = quote.isFetching ? "Изчисляваме…" : quote.data?.priceEur != null ? displayPrice(`${quote.data.priceEur.toFixed(2)}€`) : null;
+  const priceText = !econtSelected ? null : quote.isFetching ? "Изчисляваме…" : quote.data?.priceEur != null ? displayPrice(`${quote.data.priceEur.toFixed(2)}€`) : null;
 
   return (
     <div className="courier-picker">
@@ -153,11 +155,17 @@ export function CourierOfficePicker({ selected, onChange }: Props) {
               <b>{selected.isLocker ? "Автомат" : "Офис"} {selected.name}</b>
               <span className="courier-chosen-address"><MapPin size={15} aria-hidden="true" />{selected.address}</span>
               {selected.hours && <span className="courier-chosen-address"><Clock size={15} aria-hidden="true" />{selected.hours}</span>}
-              <div className="courier-chosen-price">
-                <span>Доставка</span>
-                {priceText ? <strong>{priceText}</strong> : <em>цената се потвърждава от оператор</em>}
-              </div>
-              <small>Ориентировъчна цена за пратка до 2 кг.</small>
+              {econtSelected ? (
+                <>
+                  <div className="courier-chosen-price">
+                    <span>Доставка</span>
+                    {priceText ? <strong>{priceText}</strong> : <em>цената се потвърждава от оператор</em>}
+                  </div>
+                  <small>Ориентировъчна цена за пратка до 2 кг.</small>
+                </>
+              ) : (
+                <small>Точната цена се изчислява по Вашата количка под картата.</small>
+              )}
             </div>
           ) : (
             <p className="courier-hint"><MapPin size={18} aria-hidden="true" />Изберете офис от картата или от списъка.</p>

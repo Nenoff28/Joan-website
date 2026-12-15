@@ -10,6 +10,8 @@ export type OrderShippingInput = {
   deliveryType: DeliveryType | "pickup" | "quote_pending";
   officeCode?: string;
   address?: ShippingAddress;
+  /** The visitor could not get a confirmed price (courier outage); the operator quotes by hand. */
+  unconfirmed?: boolean;
 };
 export type OrderShippingValues = Omit<typeof orderShipping.$inferInsert, "id" | "orderRequestId" | "createdAt" | "updatedAt" | "quoteAmountEur" | "quoteDeadline" | "codAmountEur"> & { quoteAmountEur: number | null; quoteDeadline: Date | null; codAmountEur: number | null };
 
@@ -26,7 +28,7 @@ export function resolveOrderShipping(args: { shipping: OrderShippingInput | unde
   if (shipping.deliveryType === "pickup") {
     return { ...common, provider: null, serviceId: null, deliveryType: "pickup", officeCode: null, addressJson: null, quoteAmountEur: null, parcelsJson, status: "confirmed", payer: null };
   }
-  if (shipping.deliveryType === "quote_pending" || plan.status === "needs_review") {
+  if (shipping.deliveryType === "quote_pending" || plan.status === "needs_review" || shipping.unconfirmed) {
     return { ...common, provider: shipping.provider ?? null, serviceId: null, deliveryType: shipping.deliveryType === "quote_pending" ? "quote_pending" : shipping.deliveryType, officeCode: shipping.officeCode ?? null, addressJson, quoteAmountEur: null, parcelsJson, status: "needs_review" };
   }
 

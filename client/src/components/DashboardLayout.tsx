@@ -37,6 +37,7 @@ import {
   MessageSquare,
   PackageSearch,
   PanelLeft,
+  Plug,
   Sparkles,
   Store,
   Tags,
@@ -73,6 +74,10 @@ const menuGroups = [
       { icon: Sparkles, label: "AI съдържание", path: "/admin/ai-content", adminOnly: true },
       { icon: Edit3, label: "Ръчно съдържание", path: "/admin/manual-content", adminOnly: true },
     ],
+  },
+  {
+    label: "Интеграции",
+    items: [{ icon: Plug, label: "Интеграции", path: "/admin/integrations" }],
   },
   {
     label: "Архив и достъп",

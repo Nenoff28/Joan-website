@@ -102,7 +102,7 @@ export async function createShipmentForOrder(args: { orderRequestId: number; act
   const parcels: Parcel[] = JSON.parse(shipping.parcelsJson);
   if (!Array.isArray(parcels) || !parcels.length) throw new Error("Липсват данни за колетите.");
 
-  const settings = await readProviderSettings(shipping.provider as "speedy" | "econt");
+  const settings = await readProviderSettings(shipping.provider);
   const cod = args.codAmountEur;
   if (cod !== undefined) {
     if (!(cod > 0)) throw new Error("Невалидна сума за наложен платеж.");

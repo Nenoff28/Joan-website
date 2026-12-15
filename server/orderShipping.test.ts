@@ -64,6 +64,11 @@ describe("resolveOrderShipping", () => {
     expect(JSON.parse(values.parcelsJson)).toMatchObject({ missingProductIds: [7] });
   });
 
+  it("keeps the chosen office but asks for an operator quote when the courier could not price it", () => {
+    const values = resolveOrderShipping({ ...base, shipping: { provider: "speedy", deliveryType: "locker", officeCode: "8001", unconfirmed: true } })!;
+    expect(values).toMatchObject({ deliveryType: "locker", officeCode: "8001", status: "needs_review", quoteAmountEur: null, serviceId: null });
+  });
+
   it("accepts an explicit individual-quote request and pickup without a token", () => {
     expect(resolveOrderShipping({ ...base, shipping: { deliveryType: "quote_pending" } })).toMatchObject({ status: "needs_review", provider: null });
     expect(resolveOrderShipping({ ...base, shipping: { deliveryType: "pickup" } })).toMatchObject({ deliveryType: "pickup", quoteAmountEur: null, status: "confirmed" });

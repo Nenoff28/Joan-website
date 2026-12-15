@@ -2,7 +2,6 @@ import { eq } from "drizzle-orm";
 import { integrationSettings } from "../../drizzle/schema";
 import { getDb } from "../db";
 import type { IntegrationMode } from "./mode";
-import type { CourierId } from "./types";
 
 /** Business rules the owner configures in the admin. Nothing here is a confirmed courier limit: unset means "no restriction from us". */
 export type IntegrationConfig = {
@@ -31,10 +30,10 @@ export function parseIntegrationConfig(json: string | null | undefined): Integra
   };
 }
 
-export type ProviderSettings = { provider: CourierId; enabled: boolean; mode: IntegrationMode; config: IntegrationConfig; lastSuccessAt: Date | null; lastErrorAt: Date | null; lastErrorMessage: string | null };
+export type ProviderSettings = { provider: string; enabled: boolean; mode: IntegrationMode; config: IntegrationConfig; lastSuccessAt: Date | null; lastErrorAt: Date | null; lastErrorMessage: string | null };
 
 /** A provider without a settings row is disabled. */
-export async function readProviderSettings(provider: CourierId): Promise<ProviderSettings> {
+export async function readProviderSettings(provider: string): Promise<ProviderSettings> {
   const db = await getDb();
   const [row] = db ? await db.select().from(integrationSettings).where(eq(integrationSettings.provider, provider)).limit(1) : [];
   return {

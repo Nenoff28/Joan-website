@@ -3,6 +3,7 @@ import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { trpc } from "@/lib/trpc";
+import { AdminOrderShipping } from "./AdminOrderShipping";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -269,6 +270,8 @@ function RequestDetailContent() {
               <b>{money(order.totalEur)}</b>
             </div>
           </section>
+
+          <AdminOrderShipping orderRequestId={order.id} canAct={canWrite && Boolean(staff.data?.permissions.includes("integrations.read"))} />
 
           <section className="ord-detail-card ord-history-card">
             <div className="ord-detail-card-head">

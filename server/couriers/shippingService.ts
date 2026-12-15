@@ -1,5 +1,4 @@
 import { fetchEcontOffices, quoteEcont } from "./econt";
-import { fetchSpeedyOffices, quoteSpeedy } from "./speedy";
 import type { CourierId, CourierOffice } from "./types";
 
 export type CourierAdapter = {
@@ -80,15 +79,12 @@ export function visitorAddress(request: RequestLike) {
   return (first || request.ip || request.socket?.remoteAddress || "unknown").slice(0, 128);
 }
 
+/** Econt only: Speedy runs through the new provider (registry.ts) with signed quotes. */
 export function shippingAdaptersFromEnv(env: Record<string, string | undefined>): Adapters {
   const adapters: Adapters = {};
   if (env.ECONT_USERNAME && env.ECONT_PASSWORD) {
     const cfg = { url: env.ECONT_API_URL || "https://ee.econt.com/services", username: env.ECONT_USERNAME, password: env.ECONT_PASSWORD };
     adapters.econt = { listOffices: () => fetchEcontOffices(cfg), quote: (code, weight) => quoteEcont(cfg, code, weight) };
-  }
-  if (env.SPEEDY_USERNAME && env.SPEEDY_PASSWORD) {
-    const cfg = { username: env.SPEEDY_USERNAME, password: env.SPEEDY_PASSWORD };
-    adapters.speedy = { listOffices: () => fetchSpeedyOffices(cfg), quote: (code, weight) => quoteSpeedy(cfg, code, weight) };
   }
   return adapters;
 }

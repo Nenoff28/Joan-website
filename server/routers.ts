@@ -70,7 +70,8 @@ import {
 } from "./customerAccounts";
 import { importLegacyOrders, previewLegacyOrders } from "./legacyOrders";
 import { exportDatabase, importDatabase, previewDatabaseImport } from "./databaseTransfer";
-import { shippingService, visitorAddress } from "./couriers/shippingService";
+import { shippingRouter } from "./shippingRouter";
+import { integrationsRouter } from "./integrationsRouter";
 
 const availabilitySchema = z.enum(["in_stock", "on_request", "out_of_stock"]);
 const orderStatusSchema = z.enum(["new", "contacted", "confirmed", "closed", "cancelled"]);
@@ -113,15 +114,12 @@ const orderShippingSchema = z.object({
   deliveryType: z.enum(["address", "office", "locker", "pickup", "quote_pending"]),
   officeCode: z.string().trim().min(1).max(32).optional(),
   address: shippingAddressSchema.optional(),
+  unconfirmed: z.boolean().optional(),
 });
 export const appRouter = router({
   system: systemRouter,
-  shipping: router({
-    offices: publicProcedure.query(() => shippingService().offices()),
-    quote: publicProcedure
-      .input(z.object({ courier: z.enum(["econt", "speedy"]), officeCode: z.string().trim().min(1).max(32) }))
-      .query(({ input, ctx }) => shippingService().quote(input.courier, input.officeCode, visitorAddress(ctx.req))),
-  }),
+  shipping: shippingRouter,
+  integrations: integrationsRouter,
   staff: staffRouter,
   access: accessRouter,
   catalogue: router({
