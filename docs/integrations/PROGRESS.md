@@ -18,7 +18,7 @@
 | Етап | Статус |
 |---|---|
 | 0 Анализ и подготовка | **готов**: worktree, тестова база, сайт и админ на `http://localhost:3100` проверени |
-| 1 Speedy | в ход — план: `docs/superpowers/plans/2026-12-15-speedy-shipping-stage1.md`. Готови: Задачи 1–3 (права и guard за режим, 6 таблици + миграция в тестовата база, модели/интерфейс/planParcels). Следва Задача 4 (Speedy клиент). Speedy credentials са в `.env`; връзката е проверена (client/contract, services = 200) |
+| 1 Speedy | в ход — план `docs/superpowers/plans/2026-12-15-speedy-shipping-stage1.md`. **Готови Задачи 1–5**: права и guard за режим; 6 таблици + миграция (приложена в тестовата база); модели, `ShippingProvider`, `planParcels`; Speedy клиент с журнал; Speedy провайдър (населени места, офиси/автомати, услуги, цена, валидация) — реално тествани. **Следва Задача 6** (подписани оферти + `order_shipping` в `createOrderRequest`), после 7 (товарителници), 8 (tRPC), 9–11 (UI), 12 (одит) |
 | 2 Econt | не е започнат |
 | 3 Zeron | не е започнат (документацията е частична) |
 | 4–6 | не са започнати |
@@ -38,7 +38,8 @@
 
 ## Последни успешни тестове
 
-- 2026-12-15: `vitest` за интеграциите — integrationsAccess (6), integrationsSchema (6), parcelPlanner (6) зелени; `tsc --noEmit` без грешки (MOCK/юнит, не реални API тестове).
+- 2026-12-15: пълен `vitest run`: 107 файла / 497 теста зелени, 3 файла пропуснати (вкл. `speedy.live.test.ts` без `SPEEDY_LIVE_TESTS=1`); `tsc --noEmit` чист (MOCK/юнит).
+- 2026-12-15: РЕАЛНО Speedy: `SPEEDY_LIVE_TESTS=1 vitest run server/speedy.live.test.ts` → 9/9 (виж `test-results.md`).
 - 2026-12-15: РЕАЛНО Speedy API (тестов потребител): `client/contract` 200, `client` 200, `services` 200 → услуги 505, 515, 202, 302, 306, 308, 310, 312, **412/413 PALLET ONE BG**, 704, 707.
 
 ## Среда: бележки
