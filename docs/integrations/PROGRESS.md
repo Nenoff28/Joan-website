@@ -10,23 +10,23 @@
 | Worktree | `C:\Users\user\Desktop\redisgn\Joan-website-integrations` |
 | Branch | `feature/joan-integrations` (от `main` = `57ac546`) |
 | Порт | 3100 (свободен при проверката; 3000 = основният dev сървър) |
-| База | `joan_integrations_test` — **още не е създадена** (потребителят `joan_local` няма CREATE; виж Блокери) |
+| База | `joan_integrations_test` (MySQL 127.0.0.1:3306, нов потребител `joan_integrations` само за нея; пароли само в `.env`) |
 | Други checkout-и | `Joan-website` (feat/admin-redesign, има staged промени за staff-username-login), `Joan-website-catalog` (catalog-ai-team) — **не се пипат** |
 
 ## Етапи
 
 | Етап | Статус |
 |---|---|
-| 0 Анализ и подготовка | в ход — анализът е готов (`00-stage0-analysis.md`), worktree е създаден, липсва тестова база |
-| 1 Speedy | не е започнат |
+| 0 Анализ и подготовка | **готов**: worktree, тестова база, сайт и админ на `http://localhost:3100` проверени |
+| 1 Speedy | в ход: документацията е прочетена (`speedy.md`); следва миграция, клиент, провайдър, UI; чака се Speedy credentials в `.env` |
 | 2 Econt | не е започнат |
 | 3 Zeron | не е започнат (документацията е частична) |
 | 4–6 | не са започнати |
 
 ## Блокери / нужни решения
 
-1. **Тестова база.** `joan_local` има права само върху `joan_local` и `joan_dryrun`. Нужен е еднократен SQL от MySQL root (виж `00-stage0-analysis.md` §7). `joan_dryrun` не се ползва — не е ясно на кого принадлежи.
-2. **Speedy credentials** — стойностите се подават от собственика само за локалния `.env` на worktree-а (не са записани никъде в репото).
+1. ~~Тестова база~~ — решено 2026-12-15 (root без парола по `docs/DATABASE.md`; създадени само нова база и нов потребител; права на съществуващи потребители не са променяни; `joan_local` само е четена).
+2. **Speedy credentials** — `SPEEDY_API_USERNAME/PASSWORD` в `.env` са празни; предоставя ги собственикът.
 3. **Миграции:** staged работата по `staff-username-login` в основния checkout ползва миграция `0036`. Моята първа миграция ще има същия номер — при обединяване се пренумерира (преди merge, с одобрение).
 
 ## Решения
@@ -39,3 +39,10 @@
 ## Последни успешни тестове
 
 Няма още.
+
+## Среда: бележки
+
+- Копието на базата: целият каталог (11 024 артикула), без лични данни — таблиците с клиенти, поръчки и запитвания са само със структура; копиран е единствен тестов администратор.
+- Сървър: `node node_modules/tsx/dist/cli.mjs watch server/index.ts` от worktree-а (порт 3100 от `.env`).
+- Смоук проверка: `PLAYWRIGHT_CHANNEL=msedge node scripts/integrations-smoke.mjs` (инсталираният Playwright Chromium не е съвместим с версията на пакета).
+- Качените брошури (`client/public/media/uploads`, извън Git) са копирани от основния checkout.
