@@ -98,6 +98,22 @@ const publicCataloguePageSchema = z.object({
   maxPrice: z.number().nonnegative().max(1_000_000).optional(),
   sort: catalogueSortSchema.optional(),
 });
+const shippingAddressSchema = z.object({
+  siteId: z.number().int().positive().optional(),
+  city: z.string().trim().min(1).max(160),
+  postcode: z.string().trim().min(1).max(20),
+  street: z.string().trim().max(160).optional(),
+  streetNo: z.string().trim().max(32).optional(),
+  details: z.string().trim().max(300).optional(),
+});
+/** The browser sends a choice and a signed quote token only: unknown keys such as a price are stripped. */
+const orderShippingSchema = z.object({
+  quoteToken: z.string().max(2000).optional(),
+  provider: z.enum(["speedy", "econt"]).optional(),
+  deliveryType: z.enum(["address", "office", "locker", "pickup", "quote_pending"]),
+  officeCode: z.string().trim().min(1).max(32).optional(),
+  address: shippingAddressSchema.optional(),
+});
 export const appRouter = router({
   system: systemRouter,
   shipping: router({
@@ -137,6 +153,7 @@ export const appRouter = router({
       invoiceAddress: z.string().trim().min(3).max(1200).nullable().optional(),
       invoiceAddressAdditional: z.string().trim().max(1200).nullable().optional(),
       invoiceAdditionalInfo: z.string().trim().max(4000).nullable().optional(),
+      shipping: orderShippingSchema.optional(),
     }).refine((input) => Boolean(input.items?.length || (input.productSlug && input.quantity)), { message: "At least one product is required", path: ["items"] }).superRefine((input, ctx) => {
       if (!input.invoiceRequested) return;
       const required: Array<[keyof typeof input, string]> = [

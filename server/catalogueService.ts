@@ -2,8 +2,12 @@ import { and, asc, count, countDistinct, desc, eq, gt, gte, inArray, isNotNull, 
 import { TRPCError } from "@trpc/server";
 import { randomUUID } from "node:crypto";
 import { categories as seedCategories, products as seedProducts } from "../client/src/lib/storeData";
-import { adminActivities, catalogueBrochures, catalogueCategories, catalogueCategoryEnglish, catalogueManufacturers, catalogueProductAiContent, catalogueProductCategoryLinks, catalogueProductEnglish, catalogueProducts, contactEnquiries, contactEnquiryHistory, legacyCustomerOrderLines, orderRequestItems, orderRequests, orderStatusHistory, promotionCampaignProducts, promotionCampaigns, users } from "../drizzle/schema";
+import { adminActivities, catalogueBrochures, catalogueCategories, catalogueCategoryEnglish, catalogueManufacturers, catalogueProductAiContent, catalogueProductCategoryLinks, catalogueProductEnglish, catalogueProducts, contactEnquiries, contactEnquiryHistory, legacyCustomerOrderLines, orderRequestItems, orderRequests, orderShipping, orderStatusHistory, promotionCampaignProducts, promotionCampaigns, users } from "../drizzle/schema";
 import { getDb } from "./db";
+import { loadPlanLines, shippingQuoteSecret } from "./couriers/cartPlan";
+import { resolveOrderShipping, type OrderShippingInput } from "./couriers/orderShipping";
+import { planParcels } from "./couriers/parcelPlanner";
+import { readProviderSettings } from "./couriers/settings";
 import { storagePut } from "./storage";
 import { alignInternalCodeFeatures, alignInternalCodeTechnicalSpecs, splitProductDescription } from "./technicalSpecifications";
 import { buildProductCategoryOptions, canonicalSelectedSubcategoryPath, categoryPathNodes, legacyCategoryRootsByPublicSlug as categoryRootsByPublicSlug, validateSelectedSubcategoryPath, type ProductCategoryTreeRow } from "./productCategoryAssignments";
@@ -1586,6 +1590,8 @@ export type OrderRequestInput = {
   invoiceAddress?: string | null;
   invoiceAddressAdditional?: string | null;
   invoiceAdditionalInfo?: string | null;
+  /** The customer's delivery choice. Prices are never read from here: only the signed quote token counts. */
+  shipping?: OrderShippingInput;
 };
 
 export async function createOrderRequest(input: OrderRequestInput) {
@@ -1593,6 +1599,7 @@ export async function createOrderRequest(input: OrderRequestInput) {
   const db = await requireDb();
   const requestedItems = input.items?.length ? input.items : input.productSlug && input.quantity ? [{ productSlug: input.productSlug, quantity: input.quantity }] : [];
   if (!requestedItems.length) throw new Error("At least one product is required");
+  const shippingSettings = input.shipping ? await readProviderSettings(input.shipping.provider ?? "speedy") : null;
   const requestNumber = `J-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${randomUUID().slice(0, 5).toUpperCase()}`;
   return db.transaction(async (tx) => {
     const products = await tx.select().from(catalogueProducts).where(and(inArray(catalogueProducts.slug, requestedItems.map((item) => item.productSlug)), eq(catalogueProducts.isActive, true), ne(catalogueProducts.availability, "out_of_stock")));
@@ -1609,11 +1616,16 @@ export async function createOrderRequest(input: OrderRequestInput) {
     const totalQuantity = resolvedItems.reduce((sum, item) => sum + item.quantity, 0);
     const total = resolvedItems.every((item) => item.total !== null) ? resolvedItems.reduce((sum, item) => sum + (item.total ?? 0), 0) : null;
     const first = resolvedItems[0];
+    const shippingValues = input.shipping && shippingSettings
+      ? resolveOrderShipping({ shipping: input.shipping, plan: planParcels(await loadPlanLines(tx, resolvedItems.map((item) => ({ productId: item.product.id, quantity: item.quantity })))), config: shippingSettings.config, secret: shippingQuoteSecret(), isTest: shippingSettings.mode === "test" })
+      : null;
+    const orderTotal = total !== null && shippingValues?.quoteAmountEur && shippingSettings?.config.shippingInTotal ? total + shippingValues.quoteAmountEur : total;
     const [header] = await tx.insert(orderRequests).values({
-      requestNumber, productId: first.product.id, productName: resolvedItems.length > 1 ? `${first.product.name} + още ${resolvedItems.length - 1}` : first.product.name, productSku: first.product.sku, productImageUrl: first.product.imageUrl, quantity: totalQuantity, priceEur: resolvedItems.length === 1 ? asDecimal(first.price) : null, totalEur: asDecimal(total), fullName: input.fullName, email: input.email, phone: input.phone, address: input.address, region: input.region ?? null, city: input.city, postcode: input.postcode, invoiceRequested: input.invoiceRequested ?? false, invoiceCompanyName: input.invoiceRequested ? input.invoiceCompanyName?.trim() || null : null, invoiceEik: input.invoiceRequested ? input.invoiceEik?.trim() || null : null, invoiceVatNumber: input.invoiceRequested ? input.invoiceVatNumber?.trim() || null : null, invoiceMol: input.invoiceRequested ? input.invoiceMol?.trim() || null : null, invoiceRegion: input.invoiceRequested ? input.invoiceRegion?.trim() || null : null, invoiceCity: input.invoiceRequested ? input.invoiceCity?.trim() || null : null, invoicePostcode: input.invoiceRequested ? input.invoicePostcode?.trim() || null : null, invoiceAddress: input.invoiceRequested ? input.invoiceAddress?.trim() || null : null, invoiceAddressAdditional: input.invoiceRequested ? input.invoiceAddressAdditional?.trim() || null : null, invoiceAdditionalInfo: input.invoiceRequested ? input.invoiceAdditionalInfo?.trim() || null : null, status: "new", adminNote: null,
+      requestNumber, productId: first.product.id, productName: resolvedItems.length > 1 ? `${first.product.name} + още ${resolvedItems.length - 1}` : first.product.name, productSku: first.product.sku, productImageUrl: first.product.imageUrl, quantity: totalQuantity, priceEur: resolvedItems.length === 1 ? asDecimal(first.price) : null, totalEur: asDecimal(orderTotal), fullName: input.fullName, email: input.email, phone: input.phone, address: input.address, region: input.region ?? null, city: input.city, postcode: input.postcode, invoiceRequested: input.invoiceRequested ?? false, invoiceCompanyName: input.invoiceRequested ? input.invoiceCompanyName?.trim() || null : null, invoiceEik: input.invoiceRequested ? input.invoiceEik?.trim() || null : null, invoiceVatNumber: input.invoiceRequested ? input.invoiceVatNumber?.trim() || null : null, invoiceMol: input.invoiceRequested ? input.invoiceMol?.trim() || null : null, invoiceRegion: input.invoiceRequested ? input.invoiceRegion?.trim() || null : null, invoiceCity: input.invoiceRequested ? input.invoiceCity?.trim() || null : null, invoicePostcode: input.invoiceRequested ? input.invoicePostcode?.trim() || null : null, invoiceAddress: input.invoiceRequested ? input.invoiceAddress?.trim() || null : null, invoiceAddressAdditional: input.invoiceRequested ? input.invoiceAddressAdditional?.trim() || null : null, invoiceAdditionalInfo: input.invoiceRequested ? input.invoiceAdditionalInfo?.trim() || null : null, status: "new", adminNote: null,
     });
     const orderRequestId = Number(header.insertId);
     await tx.insert(orderRequestItems).values(resolvedItems.map((item) => ({ orderRequestId, productId: item.product.id, productName: item.product.name, productSku: item.product.sku, productImageUrl: item.product.imageUrl, quantity: item.quantity, priceEur: asDecimal(item.price), totalEur: asDecimal(item.total) })));
+    if (shippingValues) await tx.insert(orderShipping).values({ ...shippingValues, orderRequestId, quoteAmountEur: asDecimal(shippingValues.quoteAmountEur), codAmountEur: asDecimal(shippingValues.codAmountEur) });
     return { requestNumber, itemCount: resolvedItems.length };
   });
 }
