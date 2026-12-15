@@ -1,5 +1,5 @@
-import type { QuoteInput, ShippingProvider } from "../provider";
-import type { ShippingAddress } from "../types";
+import type { CreateShipmentInput, QuoteInput, ShippingProvider } from "../provider";
+import { finiteNumber, text, type ShipmentRef, type ShippingAddress, type TrackingEvent } from "../types";
 import { SpeedyApiError, type SpeedyClient } from "./client";
 import { mapOffice, mapQuotes, mapSite } from "./mappers";
 
@@ -9,6 +9,8 @@ export const SPEEDY_BULGARIA_ID = 100;
 export type SpeedySender = { dropoffOfficeId?: number } | null;
 export type SpeedySettings = { allowedServiceIds: number[]; payer: "RECIPIENT" | "SENDER"; sender: SpeedySender };
 export type SpeedyReadProvider = Pick<ShippingProvider, "searchSites" | "listOffices" | "quote" | "validateAddress">;
+/** Speedy accepts at most 20 characters in ref1. */
+const MAX_REFERENCE_LENGTH = 20;
 
 function recipientFor(input: QuoteInput) {
   if (input.deliveryType === "address") {
@@ -20,7 +22,22 @@ function recipientFor(input: QuoteInput) {
   return { privatePerson: true, pickupOfficeId };
 }
 
-export function createSpeedyProvider(client: SpeedyClient, settings: SpeedySettings): SpeedyReadProvider {
+function shipmentRecipient(input: CreateShipmentInput) {
+  const person = { privatePerson: true, clientName: input.recipient.name, phone1: { number: input.recipient.phone }, ...(input.recipient.email ? { email: input.recipient.email } : {}) };
+  if (input.deliveryType === "address") {
+    const address = input.address;
+    if (!address?.siteId) throw new Error("Изберете населено място от списъка.");
+    return { ...person, address: { countryId: SPEEDY_BULGARIA_ID, siteId: address.siteId, postCode: address.postcode, ...(address.street ? { streetName: address.street } : {}), ...(address.streetNo ? { streetNo: address.streetNo } : {}), ...(address.details ? { addressNote: address.details } : {}) } };
+  }
+  return { ...person, ...recipientFor(input) };
+}
+
+function shipmentRef(raw: any, fallback: Partial<ShipmentRef> = {}): ShipmentRef {
+  const parcelNumbers: string[] = Array.isArray(raw?.parcels) ? raw.parcels.map((p: any) => String(p?.id)) : fallback.parcelNumbers ?? [];
+  return { shipmentNumber: String(raw?.id ?? fallback.shipmentNumber ?? parcelNumbers[0] ?? ""), parcelNumbers, priceEur: raw?.price?.currency === "EUR" ? finiteNumber(raw.price.total) : null, pickupDate: raw?.pickupDate ? String(raw.pickupDate) : null, deliveryDeadline: raw?.deliveryDeadline ? String(raw.deliveryDeadline) : null };
+}
+
+export function createSpeedyProvider(client: SpeedyClient, settings: SpeedySettings): ShippingProvider {
   const senderBody = settings.sender?.dropoffOfficeId ? { sender: { dropoffOfficeId: settings.sender.dropoffOfficeId } } : {};
   return {
     async searchSites(query) {
@@ -71,6 +88,44 @@ export function createSpeedyProvider(client: SpeedyClient, settings: SpeedySetti
         if (error instanceof SpeedyApiError && !error.retryable) return { ok: false, message: error.message };
         throw error;
       }
+    },
+
+    /** Never retried here: after a timeout the caller must look the shipment up by reference before trying again. */
+    async createShipment(input) {
+      if (!input.reference || input.reference.length > MAX_REFERENCE_LENGTH) throw new Error("Невалиден референтен номер.");
+      const recipient = shipmentRecipient(input);
+      const totalWeight = Math.round(input.parcels.reduce((sum, parcel) => sum + parcel.weightKg, 0) * 1000) / 1000;
+      const response = await client.call("shipment", {
+        ...senderBody,
+        recipient,
+        service: { serviceId: input.serviceId, ...(input.codAmountEur ? { additionalServices: { cod: { amount: input.codAmountEur, currencyCode: "EUR" } } } : {}) },
+        content: { parcelsCount: input.parcels.length, totalWeight, contents: "Строителни материали", package: "Кашон", parcels: input.parcels.map((parcel, index) => ({ seqNo: index + 1, weight: parcel.weightKg })) },
+        payment: { courierServicePayer: input.payer === "sender" ? "SENDER" : "RECIPIENT" },
+        ref1: input.reference,
+        ...(input.note ? { shipmentNote: input.note.slice(0, 200) } : {}),
+      }, { operation: "shipment.create" });
+      return shipmentRef(response);
+    },
+
+    /** shipmentsOnly:false because Speedy indexes parcel references first; a shipments-only search missed a shipment created seconds earlier. */
+    async findShipmentByRef(reference) {
+      const response = await client.call("shipment/search", { ref: reference, searchInRef: 0, shipmentsOnly: false }, { operation: "shipment.search", retries: 1 });
+      const barcodes: string[] = Array.isArray(response?.barcodes) ? response.barcodes.map(String) : [];
+      return barcodes.length ? { shipmentNumber: barcodes[0], parcelNumbers: barcodes, priceEur: null, pickupDate: null, deliveryDeadline: null } : null;
+    },
+
+    printLabel(parcelNumbers) {
+      return client.callBinary("print", { paperSize: "A6", format: "pdf", parcels: parcelNumbers.map((id) => ({ parcel: { id } })) }, { operation: "print" });
+    },
+
+    async track(parcelNumber): Promise<TrackingEvent[]> {
+      const response = await client.call("track", { parcels: [{ id: parcelNumber }] }, { operation: "track", retries: 1 });
+      const operations: any[] = response?.parcels?.[0]?.operations ?? [];
+      return operations.map((op) => ({ code: String(op.operationCode), label: text(op.description), place: op.place ? text(op.place) : null, occurredAt: String(op.dateTime) }));
+    },
+
+    async cancelShipment(shipmentNumber, comment) {
+      await client.call("shipment/cancel", { shipmentId: shipmentNumber, comment: comment.slice(0, 1024) }, { operation: "shipment.cancel" });
     },
   };
 }

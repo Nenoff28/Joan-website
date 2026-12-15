@@ -75,4 +75,47 @@ suite("Speedy REAL API (test user)", () => {
     const slow = createSpeedyClient(cfg, { timeoutMs: 1 });
     await expect(slow.call("location/office", { countryId: 100 }, { operation: "office.list" })).rejects.toMatchObject({ retryable: true });
   });
+
+  // Test-user shipments are recognised by Speedy as test waybills: they do not travel and need no cancellation, but we cancel them anyway to keep the account clean.
+  describe("shipment lifecycle with synthetic data", () => {
+    const recipient = { name: "Тест Тестов", phone: "0888123456", email: "synthetic@example.test" };
+    const reference = `J-T${Date.now().toString(36).toUpperCase().slice(-9)}`;
+    let shipmentNumber = "";
+    let parcelNumbers: string[] = [];
+
+    it("creates an office waybill with two parcels, then finds it by reference", async () => {
+      const ref = await provider.createShipment({ deliveryType: "office", officeCode, parcels: [{ weightKg: 2 }, { weightKg: 3 }], payer: "recipient", serviceId: 505, reference, recipient });
+      shipmentNumber = ref.shipmentNumber;
+      parcelNumbers = ref.parcelNumbers;
+      expect(shipmentNumber).toMatch(/^\d+$/);
+      expect(parcelNumbers).toHaveLength(2);
+      expect(ref.priceEur).toBeGreaterThan(0);
+      const found = await provider.findShipmentByRef(reference);
+      expect(found?.shipmentNumber).toBeTruthy();
+      expect(await provider.findShipmentByRef(`${reference}-NONE`)).toBeNull();
+    });
+
+    it("prints the label as a PDF", async () => {
+      const pdf = await provider.printLabel(parcelNumbers);
+      expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
+    });
+
+    it("tracks the official test waybill and returns no events for a fresh one", async () => {
+      const official = await provider.track("299999990");
+      expect(official.length).toBeGreaterThan(0);
+      expect(official[0]).toMatchObject({ code: expect.any(String), label: expect.any(String), occurredAt: expect.any(String) });
+      expect(await provider.track(parcelNumbers[0])).toEqual([]);
+    });
+
+    it("cancels the waybill, and a second cancel is refused", async () => {
+      await provider.cancelShipment(shipmentNumber, "Автоматичен тест");
+      await expect(provider.cancelShipment(shipmentNumber, "Автоматичен тест")).rejects.toBeInstanceOf(SpeedyApiError);
+    });
+
+    it("creates and cancels an address waybill with cash on delivery", async () => {
+      const ref = await provider.createShipment({ deliveryType: "address", address: { siteId: sofiaSiteId, city: "София", postcode: "1000", street: "Абагар", streetNo: "22" }, parcels: [{ weightKg: 2 }], payer: "recipient", serviceId: 505, reference: `${reference}A`, recipient, codAmountEur: 50 });
+      expect(ref.shipmentNumber).toMatch(/^\d+$/);
+      await provider.cancelShipment(ref.shipmentNumber, "Автоматичен тест");
+    });
+  });
 });
