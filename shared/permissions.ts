@@ -54,6 +54,13 @@ export const PERMISSION_GROUPS = [
     ],
   },
   {
+    name: "Интеграции",
+    permissions: [
+      { key: "integrations.read", label: "Преглед на куриерски интеграции и журнал" },
+      { key: "integrations.write", label: "Настройки и тест на куриерски интеграции" },
+    ],
+  },
+  {
     name: "Запитвания",
     permissions: [
       { key: "enquiries.read", label: "Преглед на контактни запитвания" },
@@ -146,6 +153,7 @@ export const ADMIN_SECTION_PERMISSIONS: Record<string, Permission> = {
   "/admin/brochures": "brochures.read",
   "/admin/categories": "categories.read",
   "/admin/orders": "orders.read",
+  "/admin/integrations": "integrations.read",
   "/admin/enquiries": "enquiries.read",
   "/admin/customers": "customers.read",
   "/admin/legacy-orders": "legacy_orders.read",
