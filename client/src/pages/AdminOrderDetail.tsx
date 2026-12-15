@@ -120,6 +120,8 @@ function RequestDetailContent() {
       setComment("");
       await Promise.all([
         utils.admin.orderDetail.invalidate({ id: requestId }),
+        // The shipping panel decides "can create a waybill" from the order status.
+        utils.integrations.order.get.invalidate(),
         utils.admin.orders.invalidate(),
         utils.admin.summary.invalidate(),
         utils.admin.operations.invalidate(),
