@@ -11,10 +11,10 @@
 | Клиентски сесии | `JOAN_CUSTOMER_SESSION_SECRET` (fallback `JWT_SECRET`) | `server/customerAccounts.ts` | ✅ локален random secret |
 | SEO | `CANONICAL_ORIGIN`, `SITE_NAME` | `_core/vite.ts`, `_core/production.ts` | `http://localhost:3000` |
 | Еконт (офиси + цена) | `ECONT_API_URL`, `ECONT_USERNAME`, `ECONT_PASSWORD` | `server/couriers/econt.ts` | ✅ работи с интеграционния потребител (e-Econt > Профил > Интеграция за онлайн магазини); тест: `https://demo.econt.com/ee/services`, `iasp-dev` |
-| Спиди (офиси + цена) | `SPEEDY_USERNAME`, `SPEEDY_PASSWORD` | `server/couriers/speedy.ts` | ⚠️ входът за MySpeedy връща „Достъпът е отказан“ — API трябва да се включи от Спиди |
+| Speedy (офиси, цена, товарителници, етикет, проследяване) | `SPEEDY_API_BASE_URL`, `SPEEDY_API_USERNAME`, `SPEEDY_API_PASSWORD`, `SPEEDY_MODE`, `INTEGRATIONS_ENV` (виж `docs/integrations/ENVIRONMENT.md`) | `server/couriers/speedy/*`, `server/shipments.ts`, админ „Интеграции“ | ✅ тестов потребител; реален режим е забранен локално. Старите `SPEEDY_USERNAME`/`SPEEDY_PASSWORD` и адаптерът `server/couriers/speedy.ts` са премахнати (заменени; MySpeedy входът не е API достъп) |
 | Тегло за цена | `SHIPPING_DEFAULT_WEIGHT_KG` (по подразбиране 2) | `server/couriers/shippingService.ts` | 2 кг |
 
-**Няма:** онлайн плащания, товарителници/наложен платеж/проследяване (куриерите се ползват само за офиси и ориентировъчна цена), email SMTP, ERP/Zeron синхронизация, cron задачи.
+**Няма:** онлайн плащания, Еконт товарителници (Етап 2; Еконт остава само офиси + ориентировъчна цена), email SMTP, ERP/Zeron синхронизация, cron задачи.
 
 **Премахнати на 2026-12-07:** Manus OAuth, Forge storage/LLM/известия/карти, Manus dev инструментите и Netlify. Остава само `scripts/generate-english-catalogue-translations.mjs`, който още изисква Forge ключове: по решение на собственика (2026-12-07) остава засега, но не работи, докато не се премести към друг доставчик.
 
