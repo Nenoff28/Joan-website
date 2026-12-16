@@ -189,4 +189,10 @@ describe("homepage SEO audit regressions", () => {
     );
     expect(homeSource).not.toContain("<b>{String(categories.length)");
   });
+
+  it("points the bathroom promo banner at the live Баня category, not a placeholder product", () => {
+    // legacy-2432-record was an unrelated, inactive product (fence mesh) and returned 404.
+    expect(homeSource).not.toContain("/product/legacy-2432-record");
+    expect(homeSource.match(/href: "\/category\/banya"/g)).toHaveLength(4);
+  });
 });

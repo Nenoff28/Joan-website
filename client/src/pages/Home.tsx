@@ -61,7 +61,7 @@ export default function Home() {
       title: "Ideal Standard Amazi II Rimless+",
       price: "159 €",
       oldPrice: "177 €",
-      href: "/product/legacy-2432-record",
+      href: "/category/banya",
     },
     {
       id: "ideal-standard-2",
@@ -71,7 +71,7 @@ export default function Home() {
       title: "Ideal Standard Amazi II Rimless+",
       price: "159 €",
       oldPrice: "177 €",
-      href: "/product/legacy-2432-record",
+      href: "/category/banya",
     },
     {
       id: "ideal-standard-3",
@@ -81,7 +81,7 @@ export default function Home() {
       title: "Ideal Standard Amazi II Rimless+",
       price: "159 €",
       oldPrice: "177 €",
-      href: "/product/legacy-2432-record",
+      href: "/category/banya",
     },
     {
       id: "ideal-standard-4",
@@ -91,7 +91,7 @@ export default function Home() {
       title: "Ideal Standard Amazi II Rimless+",
       price: "159 €",
       oldPrice: "177 €",
-      href: "/product/legacy-2432-record",
+      href: "/category/banya",
     },
   ];
   useEffect(() => {
