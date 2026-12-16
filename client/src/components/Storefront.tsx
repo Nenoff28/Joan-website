@@ -35,7 +35,6 @@ import {
   Menu,
   MessageCircle,
   Minus,
-  PackageCheck,
   PanelsTopLeft,
   PaintRoller,
   Phone,
@@ -447,13 +446,6 @@ export function ProductCard({ product, compact = false }: { product: StorefrontP
     </article>
   );
 }
-
-export function ServiceStrip() {
-  const { language, t } = useLanguage();
-  return <section className="service-strip" aria-label={t("business")}><div className="page-frame service-grid"><div><Truck /><span><b>{languageText(t, "Експресна доставка", "Express delivery")}</b><small>{languageText(t, "След потвърждение от оператор", "After operator confirmation")}</small></span></div><div><PackageCheck /><span><b>{languageText(t, "20 000+ артикула на склад", "20,000+ items in stock")}</b><small>{languageText(t, "Според публикуваната информация на Жоан", "According to Joan’s published information")}</small></span></div><div><MapPin /><span><b>{languageText(t, "Магазин в Силистра", "Store in Silistra")}</b><small>{languageText(t, "ул. Тутракан №22", "22 Tutrakan St.")}</small></span></div><div><Phone /><span><b>{t("help")}</b><small>{store.phones[2]}</small></span></div></div></section>;
-}
-
-function languageText(t: (key: "language") => string, bg: string, en: string) { return t("language") === "Language" ? en : bg; }
 
 export function CategoryIcon({ icon, size = 22 }: { icon: keyof typeof categoryIcons; size?: number }) {
   const Icon = categoryIcons[icon];

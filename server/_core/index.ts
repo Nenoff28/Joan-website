@@ -47,17 +47,6 @@ export async function createApp(server?: Server): Promise<Express> {
   return app;
 }
 
-export async function createProductionApp(): Promise<Express> {
-  const previousNodeEnv = process.env.NODE_ENV;
-  process.env.NODE_ENV = "production";
-  try {
-    return await createApp();
-  } finally {
-    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = previousNodeEnv;
-  }
-}
-
 export async function startServer() {
   const server = createServer();
   const app = await createApp(server);

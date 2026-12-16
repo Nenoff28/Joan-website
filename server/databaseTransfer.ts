@@ -221,5 +221,3 @@ export async function importDatabase(sql: string, checksum: string, confirmRepla
     await db.end();
   }
 }
-
-export const databaseTransferLimits = { maxImportBytes: MAX_IMPORT_BYTES };
