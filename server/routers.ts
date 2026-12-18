@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { MAX_ITEM_QUANTITY } from "@shared/cart";
-import { additionalCustomerProcedures, assertCustomerSameOrigin, clientAddress } from "./customerAuthRouter";
+import { additionalCustomerProcedures, assertCustomerSameOrigin } from "./customerAuthRouter";
+import { clientAddress } from "./_core/clientAddress";
 import { z } from "zod";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
@@ -12,7 +13,6 @@ import { categoryPayloadSchema } from "../shared/categoryValidation";
 export { productPayloadSchema } from "../shared/productValidation";
 export { categoryPayloadSchema } from "../shared/categoryValidation";
 import {
-  adjustProductStock,
   createAdminProduct,
   createContactEnquiry,
   createOrderRequest,
@@ -70,7 +70,7 @@ import {
 } from "./customerAccounts";
 import { importLegacyOrders, previewLegacyOrders } from "./legacyOrders";
 import { exportDatabase, importDatabase, previewDatabaseImport } from "./databaseTransfer";
-import { shippingService, visitorAddress } from "./couriers/shippingService";
+import { shippingService } from "./couriers/shippingService";
 
 const availabilitySchema = z.enum(["in_stock", "on_request", "out_of_stock"]);
 const orderStatusSchema = z.enum(["new", "contacted", "confirmed", "closed", "cancelled"]);
@@ -104,11 +104,11 @@ export const appRouter = router({
     offices: publicProcedure.query(() => shippingService().offices()),
     quote: publicProcedure
       .input(z.object({ courier: z.enum(["econt", "speedy"]), officeCode: z.string().trim().min(1).max(32) }))
-      .query(({ input, ctx }) => shippingService().quote(input.courier, input.officeCode, visitorAddress(ctx.req))),
+      .query(({ input, ctx }) => shippingService().quote(input.courier, input.officeCode, clientAddress(ctx.req))),
   }),
   staff: staffRouter,
   access: accessRouter,
-  catalogue: router({
+  catalogue: router({
     metadata: publicProcedure.input(publicCatalogueLanguageInput).query(({ input }) => getPublicCatalogueMetadata(input?.language)),
     page: publicProcedure.input(publicCataloguePageSchema).query(({ input }) => getPublicCataloguePage(input)),
     bestSellers: publicProcedure.input(publicCatalogueLanguageInput).query(({ input }) => getPublicBestSellers(8, input?.language)),
@@ -165,7 +165,7 @@ export const appRouter = router({
     me: publicProcedure.query(({ ctx }) => getCustomerFromRequest(ctx.req.headers.cookie)),
     myRequests: publicProcedure.query(async ({ ctx }) => { const identity = await getCustomerIdentityFromRequest(ctx.req.headers.cookie); return identity ? getCustomerOrderRequests(identity.id) : { verified: false, requests: [] }; }),
     updateContact: publicProcedure.input(z.object({ firstName: z.string().trim().min(1).max(120), lastName: z.string().trim().min(1).max(120), phone: z.string().trim().max(64).nullable() })).mutation(async ({ input, ctx }) => { assertCustomerSameOrigin(ctx.req); const identity = await getCustomerIdentityFromRequest(ctx.req.headers.cookie); if (!identity) throw new TRPCError({ code: "UNAUTHORIZED" }); return updateCustomerContact(identity.id, { ...input, phone: input.phone || null }); }),
-    login: publicProcedure.input(z.object({ email: z.string().trim().min(1).max(320), password: z.string().min(1).max(256) })).mutation(({ input, ctx }) => { assertCustomerSameOrigin(ctx.req); try { assertCustomerLoginRateLimit(`ip:${clientAddress(ctx.req)}`); } catch (error) { throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: (error as Error).message }); } return loginCustomer(input.email, input.password, ctx.res); }),
+    login: publicProcedure.input(z.object({ email: z.string().trim().min(1).max(320), password: z.string().min(1).max(256) })).mutation(({ input, ctx }) => { assertCustomerSameOrigin(ctx.req); try { assertCustomerLoginRateLimit(`ip:${clientAddress(ctx.req)}`); } catch (error) { throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: (error as Error).message }); } return loginCustomer(input.email, input.password, ctx.res, clientAddress(ctx.req)); }),
     logout: publicProcedure.mutation(({ ctx }) => { clearCustomerSession(ctx.res); return { success: true } as const; }),
   }),
   admin: router({
@@ -216,7 +216,6 @@ export const appRouter = router({
     updateProduct: permissionProcedure("products.write").input(z.object({ id: z.number().int().positive(), product: productPayloadSchema })).mutation(({ input, ctx }) => updateAdminProduct(input.id, input.product, ctx.staff.id ?? ctx.user.id)),
     setProductArchived: permissionProcedure("products.write").input(z.object({ id: z.number().int().positive(), archived: z.boolean() })).mutation(({ input, ctx }) => { const actorId = ctx.staff.id; if (!actorId) throw new Error("Липсва идентичност на оператора."); return setAdminProductArchived(input.id, input.archived, actorId); }),
     setProductsActive: permissionProcedure("products.write").input(z.object({ ids: z.array(z.number().int().positive()).min(1).max(10_000), isActive: z.boolean() })).mutation(({ input, ctx }) => { const actorId = ctx.staff.id; if (!actorId) throw new Error("Липсва идентичност на оператора."); return setAdminProductsActive(input.ids, input.isActive, actorId); }),
-    adjustStock: permissionProcedure("inventory.write").input(z.object({ id: z.number().int().positive(), delta: z.number().int().min(-999999).max(999999).refine((value) => value !== 0) })).mutation(({ input, ctx }) => adjustProductStock(input.id, input.delta, ctx.user.id)),
     saveStockChanges: permissionProcedure("inventory.write").input(z.object({ changes: z.array(z.object({ id: z.number().int().positive(), stockQuantity: z.number().int().min(0).max(999999) })).min(1).max(100).superRefine((items, ctx) => { if (new Set(items.map(item => item.id)).size !== items.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Един артикул е добавен повече от веднъж." }); }) })).mutation(({ input, ctx }) => saveProductStockChanges(input.changes, ctx.user.id)),
     savePromotion: permissionProcedure("promotions.write").input(z.object({ id: z.number().int().positive(), priceEur: z.number().nonnegative().nullable(), oldPriceEur: z.number().nonnegative().nullable(), discountLabel: z.string().trim().max(48).nullable() })).mutation(({ input, ctx }) => saveProductPromotion(input, ctx.user.id)),
     createPromotionCampaign: permissionProcedure("promotions.write").input(z.object({ name: z.string().trim().min(2).max(160), discountPercent: z.number().positive().max(100).nullable().optional(), fixedPriceEur: z.number().nonnegative().nullable().optional(), startsAt: z.string().datetime(), endsAt: z.string().datetime().nullable().optional(), productIds: z.array(z.number().int().positive()).min(1).max(1000), productOverrides: z.array(z.object({ productId: z.number().int().positive(), discountPercent: z.number().positive().max(100).nullable().optional(), fixedPriceEur: z.number().nonnegative().nullable().optional(), startsAt: z.string().datetime().nullable().optional(), endsAt: z.string().datetime().nullable().optional() })).max(1000).optional() })).mutation(({ input, ctx }) => createPromotionCampaign(input, ctx.staff.id ?? ctx.user.id)),

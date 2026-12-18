@@ -6,6 +6,7 @@ vi.mock("./_core/env", () => ({ ENV: { customerSessionSecret: "test-secret" } })
 
 import { assignAccessRole, createStaffAccount, resetCustomerPassword, setStaffUsername, type StaffAccess } from "./accessControl";
 import { verifyCustomerPassword } from "./customerAccounts";
+import { ALL_PERMISSIONS } from "../shared/permissions";
 
 /** Fake tx: each select().from().where().limit() resolves to the next queued rows; inserts/updates are recorded. */
 function fakeDb(selects: unknown[][], insertError?: Error) {
@@ -61,7 +62,7 @@ describe("staff accounts", () => {
     const [profile, credential, user, log] = inserts.map(i => i.values);
     expect(profile).toMatchObject({ email: "ivan@example.com", username: "ivan.p", accountStatus: "active", accessRoleId: 7 });
     expect(profile.emailVerifiedAt).toBeInstanceOf(Date);
-    expect(verifyCustomerPassword("123", credential.passwordHash as string)).toBe(true);
+    expect(await verifyCustomerPassword("123", credential.passwordHash as string)).toBe(true);
     expect(user).toMatchObject({ openId: "joan-customer:101" });
     expect(updates[0]).toEqual({ staffUserId: 103 });
     expect(log).toMatchObject({ action: "customer.staff_created" });
@@ -91,6 +92,23 @@ describe("staff accounts", () => {
     await expect(resetCustomerPassword(admin, 5, "x")).rejects.toMatchObject({ code: "FORBIDDEN" });
     fakeDb([[strong]]);
     await expect(createStaffAccount(admin, { ...input, roleId: 8 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("treats the admin role as every permission, whatever its stored list says (no escalation)", async () => {
+    // The production seed stores only these 24 keys for "admin"; the role itself always grants ALL_PERMISSIONS.
+    const seeded = ["dashboard.read", "products.read", "products.write", "inventory.read", "inventory.write", "promotions.read", "promotions.write", "categories.read", "categories.write", "brochures.read", "brochures.write", "orders.read", "orders.write", "enquiries.read", "enquiries.write", "customers.read", "customers.import", "legacy_orders.read", "legacy_orders.import", "activity.read", "users.read", "users.assign_roles", "roles.read", "roles.write"];
+    const adminRole = { id: 3, slug: "admin", name: "Администратор", permissionsJson: JSON.stringify(seeded) };
+    const manager = actor([...seeded, "users.manage_passwords"]);
+    fakeDb([[adminRole]]);
+    await expect(assignAccessRole(manager, 5, 3)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    fakeDb([[{ id: 5, email: "owner@example.com", firstName: "A", lastName: "B", accessRoleId: 3 }], [adminRole]]);
+    await expect(resetCustomerPassword(manager, 5, "taken-over")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    fakeDb([[adminRole]]);
+    await expect(createStaffAccount(manager, { ...input, roleId: 3 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const { updates } = fakeDb([[adminRole], [{ id: 5, accessRoleId: null, staffUserId: 9, accountStatus: "active", firstName: "A", lastName: "B" }]]);
+    await assignAccessRole(actor([...ALL_PERMISSIONS]), 5, 3);
+    expect(updates[0]).toMatchObject({ accessRoleId: 3 });
   });
 
   it("demotion to customer clears the username", async () => {

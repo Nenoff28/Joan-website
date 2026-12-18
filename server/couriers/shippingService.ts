@@ -1,5 +1,6 @@
 import { fetchEcontOffices, quoteEcont } from "./econt";
 import { fetchSpeedyOffices, quoteSpeedy } from "./speedy";
+import { setBounded } from "../_core/boundedCache";
 import type { CourierId, CourierOffice } from "./types";
 
 export type CourierAdapter = {
@@ -17,7 +18,7 @@ export function createShippingService(adapters: Adapters, options: { weightKg: n
   const now = options.now ?? Date.now;
   const officeCache = new Map<CourierId, { expiresAt: number; offices: CourierOffice[] }>();
   const quoteCache = new Map<string, { expiresAt: number; priceEur: number | null }>();
-  const quotesByIp = new Map<string, { startedAt: number; count: number }>();
+  const quotesByIp = new Map<string, { expiresAt: number; count: number }>();
 
   async function officesFor(courier: CourierId, adapter: CourierAdapter) {
     const cached = officeCache.get(courier);
@@ -36,8 +37,8 @@ export function createShippingService(adapters: Adapters, options: { weightKg: n
 
   function consumeQuoteLimit(ip: string) {
     const entry = quotesByIp.get(ip);
-    if (!entry || now() - entry.startedAt >= 60_000) {
-      quotesByIp.set(ip, { startedAt: now(), count: 1 });
+    if (!entry || now() >= entry.expiresAt) {
+      setBounded(quotesByIp, ip, { expiresAt: now() + 60_000, count: 1 }, 10_000, now());
       return;
     }
     if (entry.count >= QUOTES_PER_MINUTE) throw new Error("Твърде много заявки за цена. Опитайте след минута.");
@@ -64,20 +65,10 @@ export function createShippingService(adapters: Adapters, options: { weightKg: n
         console.warn(`[shipping] ${courier} quote failed:`, error instanceof Error ? error.message : "unknown error");
         return { priceEur: null };
       }
-      quoteCache.set(key, { expiresAt: now() + QUOTE_TTL_MS, priceEur });
+      setBounded(quoteCache, key, { expiresAt: now() + QUOTE_TTL_MS, priceEur }, 2000, now());
       return { priceEur };
     },
   };
-}
-
-type RequestLike = { headers: Record<string, string | string[] | undefined>; ip?: string; socket?: { remoteAddress?: string } };
-
-/** Express does not trust the hosting proxy here, so req.ip would be the proxy for every visitor; the first forwarded hop is the visitor.
- * shortcut: the header can be spoofed to dodge the price limit, which only protects the couriers' calculators; fine until abuse shows up. */
-export function visitorAddress(request: RequestLike) {
-  const forwarded = request.headers["x-forwarded-for"];
-  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
-  return (first || request.ip || request.socket?.remoteAddress || "unknown").slice(0, 128);
 }
 
 export function shippingAdaptersFromEnv(env: Record<string, string | undefined>): Adapters {

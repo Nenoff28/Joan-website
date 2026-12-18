@@ -76,7 +76,7 @@ const result = await db.transaction(async (tx) => {
   await tx.update(customerProfiles).set({ accessRoleId: adminRole.id, staffUserId, ...(username ? { username } : {}) }).where(eq(customerProfiles.id, profile.id));
 
   await tx.update(customerProfiles).set({ accountStatus: "active", activatedAt: new Date(), emailVerifiedAt: new Date() }).where(eq(customerProfiles.id, profile.id));
-  await tx.update(customerCredentials).set({ passwordHash: hashCustomerPassword(password), passwordSetAt: new Date(), failedLoginCount: 0, lockedUntil: null }).where(eq(customerCredentials.customerId, profile.id));
+  await tx.update(customerCredentials).set({ passwordHash: await hashCustomerPassword(password), passwordSetAt: new Date(), failedLoginCount: 0, lockedUntil: null }).where(eq(customerCredentials.customerId, profile.id));
 
   await tx.insert(adminActivities).values({ adminUserId: staffUserId, action: "customer.role_bootstrapped", entityType: "customer_profile", entityId: profile.id, metadataJson: JSON.stringify({ roleId: adminRole.id, roleName: adminRole.name, previousRoleId: profile.accessRoleId, via: "scripts/bootstrap-admin.mts" }) });
   return { profileId: profile.id };

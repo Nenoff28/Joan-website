@@ -14,7 +14,8 @@ import {
   type Permission,
 } from "../shared/permissions";
 import type { TrpcContext } from "./_core/context";
-import { getCustomerIdentityFromRequest, hashCustomerPassword, isDuplicateDatabaseError, normalizeCustomerEmail, normalizeStaffUsername } from "./customerAccounts";
+import { getCustomerIdentityFromRequest, hashCustomerPassword, normalizeCustomerEmail, normalizeStaffUsername } from "./customerAccounts";
+import { isDuplicateDatabaseError } from "./dbAccess";
 import { getDb } from "./db";
 
 export type StaffAccess = {
@@ -38,6 +39,10 @@ export function parsePermissions(json: string): Permission[] {
     return [];
   }
 }
+/** What a role really grants. "admin" always has every permission, so delegation checks must compare against that, never its stored (possibly outdated) list. */
+export function rolePermissions(role: { slug: string; permissionsJson: string }): Permission[] {
+  return role.slug === "admin" ? [...ALL_PERMISSIONS] : parsePermissions(role.permissionsJson);
+}
 async function database() {
   const db = await getDb();
   if (!db)
@@ -60,7 +65,7 @@ export async function getStaffAccess(
         .where(eq(accessRoles.id, identity.accessRoleId))
         .limit(1)
     : [];
-  const permissions = role?.slug === "admin" ? [...ALL_PERMISSIONS] : role ? parsePermissions(role.permissionsJson) : [];
+  const permissions = role ? rolePermissions(role) : [];
   const [actor] = identity.staffUserId
     ? await db
         .select()
@@ -178,7 +183,7 @@ export async function listAccessRoles() {
     name: role.name,
     description: role.description,
     isSystem: role.isSystem,
-    permissions: parsePermissions(role.permissionsJson),
+    permissions: rolePermissions(role),
     userCount:
       Number(totals.find(row => row.roleId === role.id)?.total ?? 0) +
       (role.slug === "customer"
@@ -225,7 +230,7 @@ export async function saveAccessRole(
         message: "Системните роли не могат да се редактират.",
       });
     if (existing)
-      assertDelegation(actor, parsePermissions(existing.permissionsJson));
+      assertDelegation(actor, rolePermissions(existing));
     if (
       existing?.id === actor.role.id &&
       (!permissions.includes("users.assign_roles") ||
@@ -301,7 +306,7 @@ export async function deleteAccessRole(actor: StaffAccess, id: number) {
         code: "FORBIDDEN",
         message: "Системните роли не могат да се изтриват.",
       });
-    assertDelegation(actor, parsePermissions(role.permissionsJson));
+    assertDelegation(actor, rolePermissions(role));
     const [assigned] = await tx
       .select({ id: customerProfiles.id })
       .from(customerProfiles)
@@ -349,7 +354,7 @@ export async function assignAccessRole(
         code: "NOT_FOUND",
         message: "Ролята не е намерена.",
       });
-    assertDelegation(actor, parsePermissions(role.permissionsJson));
+    assertDelegation(actor, rolePermissions(role));
     const [profile] = await tx
       .select()
       .from(customerProfiles)
@@ -374,7 +379,7 @@ export async function assignAccessRole(
         .where(eq(accessRoles.id, profile.accessRoleId))
         .limit(1);
       if (previous)
-        assertDelegation(actor, parsePermissions(previous.permissionsJson));
+        assertDelegation(actor, rolePermissions(previous));
     }
     if (role.slug !== "customer" && profile.accountStatus !== "active")
       throw new TRPCError({
@@ -425,7 +430,7 @@ export async function resetCustomerPassword(
   newPassword: string
 ) {
   assertPermission(actor, "users.manage_passwords");
-  const passwordHash = hashCustomerPassword(newPassword);
+  const passwordHash = await hashCustomerPassword(newPassword);
   const db = await database();
 
   return db.transaction(async tx => {
@@ -439,7 +444,7 @@ export async function resetCustomerPassword(
       throw new TRPCError({ code: "NOT_FOUND", message: "Профилът не е намерен." });
     if (profile.accessRoleId) {
       const [role] = await tx.select().from(accessRoles).where(eq(accessRoles.id, profile.accessRoleId)).limit(1);
-      if (role) assertDelegation(actor, parsePermissions(role.permissionsJson));
+      if (role) assertDelegation(actor, rolePermissions(role));
     }
 
     const [credential] = await tx
@@ -493,7 +498,7 @@ export async function createStaffAccount(
   const lastName = input.lastName.trim();
   if (!email.includes("@") || !firstName || !lastName || firstName.length > 160 || lastName.length > 160)
     throw new TRPCError({ code: "BAD_REQUEST", message: "Невалидни имейл или име." });
-  const passwordHash = hashCustomerPassword(input.password);
+  const passwordHash = await hashCustomerPassword(input.password);
   const db = await database();
   try {
     return await db.transaction(async tx => {
@@ -501,7 +506,7 @@ export async function createStaffAccount(
       if (!role) throw new TRPCError({ code: "NOT_FOUND", message: "Ролята не е намерена." });
       if (role.slug === "customer")
         throw new TRPCError({ code: "BAD_REQUEST", message: "Изберете служебна роля." });
-      assertDelegation(actor, parsePermissions(role.permissionsJson));
+      assertDelegation(actor, rolePermissions(role));
       const now = new Date();
       const profileResult = await tx.insert(customerProfiles).values({
         email, username, firstName, lastName,
@@ -550,7 +555,7 @@ export async function setStaffUsername(actor: StaffAccess, customerId: number, u
         : [];
       if (!role || role.slug === "customer")
         throw new TRPCError({ code: "BAD_REQUEST", message: "Потребителско име може да има само профил със служебна роля." });
-      assertDelegation(actor, parsePermissions(role.permissionsJson));
+      assertDelegation(actor, rolePermissions(role));
       await tx.update(customerProfiles).set({ username: normalized }).where(eq(customerProfiles.id, customerId));
       await tx.insert(adminActivities).values({
         adminUserId: actor.id,

@@ -5,6 +5,7 @@ import {
   validateCustomerRegistrationInput,
 } from "./customerAccounts";
 import { assertCustomerSameOrigin } from "./customerAuthRouter";
+import { isTrustedMutationOrigin } from "./permissionProcedures";
 
 const originalEnv = { ...process.env };
 afterEach(() => {
@@ -40,5 +41,14 @@ describe("public customer registration", () => {
 
     expect(() => assertCustomerSameOrigin({ protocol: "http", headers: { origin: "https://evil.example", host: "shop.example" } })).toThrow("Невалидна заявка");
     expect(() => assertCustomerSameOrigin({ protocol: "http", headers: { origin: "https://shop.example", host: "shop.example" } })).not.toThrow();
+  });
+
+  it("applies the same origin rule as admin mutations (login works behind a proxy that rewrites Host)", () => {
+    const behindProxy = { origin: "https://joan.example", host: "127.0.0.1:3000", "x-forwarded-host": "joan.example" };
+    expect(() => assertCustomerSameOrigin({ headers: behindProxy })).not.toThrow();
+    expect(isTrustedMutationOrigin({ headers: behindProxy })).toBe(true);
+    const crossSite = { origin: "https://joan.example", host: "joan.example", "sec-fetch-site": "cross-site" };
+    expect(() => assertCustomerSameOrigin({ headers: crossSite })).toThrow("Невалидна заявка");
+    expect(isTrustedMutationOrigin({ headers: crossSite })).toBe(false);
   });
 });

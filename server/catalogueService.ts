@@ -1,10 +1,11 @@
 import { and, asc, count, countDistinct, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lte, ne, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { categories as seedCategories, products as seedProducts } from "../client/src/lib/storeData";
 import { adminActivities, catalogueBrochures, catalogueCategories, catalogueCategoryEnglish, catalogueManufacturers, catalogueProductAiContent, catalogueProductCategoryLinks, catalogueProductEnglish, catalogueProducts, contactEnquiries, contactEnquiryHistory, legacyCustomerOrderLines, orderRequestItems, orderRequests, orderStatusHistory, promotionCampaignProducts, promotionCampaigns, users } from "../drizzle/schema";
-import { getDb } from "./db";
+import { isDuplicateDatabaseError, requireDb } from "./dbAccess";
 import { storagePut } from "./storage";
+import { setBounded } from "./_core/boundedCache";
 import { alignInternalCodeFeatures, alignInternalCodeTechnicalSpecs, splitProductDescription } from "./technicalSpecifications";
 import { buildProductCategoryOptions, canonicalSelectedSubcategoryPath, categoryPathNodes, legacyCategoryRootsByPublicSlug as categoryRootsByPublicSlug, validateSelectedSubcategoryPath, type ProductCategoryTreeRow } from "./productCategoryAssignments";
 import type { CategoryPayload as SharedCategoryPayload } from "../shared/categoryValidation";
@@ -114,16 +115,16 @@ function parsePrice(value?: string) {
   return value ? Number(value.replace("€", "")) : null;
 }
 
-async function requireDb() {
-  const db = await getDb();
-  if (!db) throw new Error("Database connection is unavailable");
-  return db;
-}
-
 let seeded: Promise<void> | null = null;
 let brochureSeeded: Promise<void> | null = null;
 
 const publicReadCache = new Map<string, { expiresAt: number; value: Promise<unknown> }>();
+/** Keys include visitor input (search text, filters, any slug), so the cache is capped; a page of 48 products is a few hundred KB. */
+const PUBLIC_READ_CACHE_MAX = 500;
+
+export function publicReadCacheSize() {
+  return publicReadCache.size;
+}
 
 function cachedPublicRead<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
   const now = Date.now();
@@ -133,7 +134,7 @@ function cachedPublicRead<T>(key: string, ttlMs: number, load: () => Promise<T>)
     publicReadCache.delete(key);
     throw error;
   });
-  publicReadCache.set(key, { expiresAt: now + ttlMs, value });
+  setBounded(publicReadCache, key, { expiresAt: now + ttlMs, value }, PUBLIC_READ_CACHE_MAX, now);
   return value;
 }
 
@@ -953,7 +954,13 @@ export async function getAdminOrders() {
   const orders = await db.select().from(orderRequests).where(eq(orderRequests.isDeleted, false)).orderBy(desc(orderRequests.createdAt));
   if (!orders.length) return orders.map((order) => ({ ...order, items: [] as Array<typeof orderRequestItems.$inferSelect> }));
   const items = await db.select().from(orderRequestItems).where(inArray(orderRequestItems.orderRequestId, orders.map((order) => order.id)));
-  return orders.map((order) => ({ ...order, items: items.filter((item) => item.orderRequestId === order.id) }));
+  const itemsByOrder = new Map<number, typeof items>();
+  for (const item of items) {
+    const list = itemsByOrder.get(item.orderRequestId);
+    if (list) list.push(item);
+    else itemsByOrder.set(item.orderRequestId, [item]);
+  }
+  return orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) ?? [] }));
 }
 
 function orderParameters(parametersJson: string | null | undefined, fallbackFeaturesJson?: string | null) {
@@ -1229,18 +1236,6 @@ export async function setAdminProductsActive(ids: number[], isActive: boolean, a
   });
   invalidatePublicReadCache();
   return result;
-}
-
-export async function adjustProductStock(id: number, delta: number, adminUserId: number) {
-  const db = await requireDb();
-  const [product] = await db.select().from(catalogueProducts).where(eq(catalogueProducts.id, id)).limit(1);
-  if (!product) throw new Error("Product was not found");
-  const stockQuantity = Math.max(0, Math.min(999999, product.stockQuantity + delta));
-  const availability: ProductAvailability = stockQuantity > 0 ? "in_stock" : product.availability === "in_stock" ? "on_request" : product.availability;
-  await db.update(catalogueProducts).set({ stockQuantity, availability }).where(eq(catalogueProducts.id, id));
-  await logAdminActivity(adminUserId, "inventory.adjusted", "product", id, { delta, stockQuantity, availability, slug: product.slug, name: product.name });
-  invalidatePublicReadCache();
-  return { id, stockQuantity, availability };
 }
 
 export async function saveProductStockChanges(changes: Array<{ id: number; stockQuantity: number }>, adminUserId: number) {
@@ -1588,13 +1583,33 @@ export type OrderRequestInput = {
   invoiceAdditionalInfo?: string | null;
 };
 
+/** Crockford base32: no I, L, O, U, so numbers read aloud on the phone are not misheard. */
+const REFERENCE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/** `J-20261216-7K3QW9`: 6 random chars = 2^30 per day. 17 chars, so the waybill retry suffix ("-2" … "-9") stays within Speedy's 20-char ref1. */
+function newReferenceNumber(prefix: "J" | "C") {
+  const random = Array.from(randomBytes(6), (byte) => REFERENCE_ALPHABET[byte & 31]).join("");
+  return `${prefix}-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${random}`;
+}
+
+/** Runs `insert` with a fresh reference number, retrying (at most 3 attempts) only when that number is already taken. */
+async function withUniqueReference<T>(prefix: "J" | "C", insert: (reference: string) => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await insert(newReferenceNumber(prefix));
+    } catch (error) {
+      if (!isDuplicateDatabaseError(error)) throw error;
+      if (attempt >= 3) throw new Error("Заявката не можа да получи номер. Опитайте отново.");
+    }
+  }
+}
+
 export async function createOrderRequest(input: OrderRequestInput) {
   await ensureCatalogueSeeded();
   const db = await requireDb();
   const requestedItems = input.items?.length ? input.items : input.productSlug && input.quantity ? [{ productSlug: input.productSlug, quantity: input.quantity }] : [];
   if (!requestedItems.length) throw new Error("At least one product is required");
-  const requestNumber = `J-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${randomUUID().slice(0, 5).toUpperCase()}`;
-  return db.transaction(async (tx) => {
+  return withUniqueReference("J", (requestNumber) => db.transaction(async (tx) => {
     const products = await tx.select().from(catalogueProducts).where(and(inArray(catalogueProducts.slug, requestedItems.map((item) => item.productSlug)), eq(catalogueProducts.isActive, true), ne(catalogueProducts.availability, "out_of_stock")));
     const productBySlug = new Map(products.map((product) => [product.slug, product]));
     // Charge what the storefront shows: apply the same active campaign price as publicProduct().
@@ -1615,45 +1630,41 @@ export async function createOrderRequest(input: OrderRequestInput) {
     const orderRequestId = Number(header.insertId);
     await tx.insert(orderRequestItems).values(resolvedItems.map((item) => ({ orderRequestId, productId: item.product.id, productName: item.product.name, productSku: item.product.sku, productImageUrl: item.product.imageUrl, quantity: item.quantity, priceEur: asDecimal(item.price), totalEur: asDecimal(item.total) })));
     return { requestNumber, itemCount: resolvedItems.length };
-  });
+  }));
 }
 
 export async function createContactEnquiry(input: { fullName: string; email: string; phone?: string | null; subject: string; message: string }) {
   const db = await requireDb();
-  const referenceNumber = `C-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${randomUUID().slice(0, 5).toUpperCase()}`;
-  await db.transaction(async tx => {
+  return withUniqueReference("C", (referenceNumber) => db.transaction(async tx => {
     const [created] = await tx.insert(contactEnquiries).values({ referenceNumber, fullName: input.fullName, email: input.email, phone: input.phone?.trim() || null, subject: input.subject, message: input.message, status: "new", adminNote: null });
     await tx.insert(contactEnquiryHistory).values({ contactEnquiryId: Number(created.insertId), status: "new", comment: null, authorId: null, authorName: "Публична форма" });
-  });
-  return { referenceNumber };
+    return { referenceNumber };
+  }));
+}
+
+/** Validates a JPEG/PNG/WEBP data URL (type, 1 byte–10 MB, real file signature) and stores it under `folder`. */
+async function storeImageUpload(input: { dataUrl: string; fileName: string }, folder: string, fallbackName: string, errors: { type: string; size: string }) {
+  const match = input.dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) throw new Error(errors.type);
+  const contentType = match[1] as "image/jpeg" | "image/png" | "image/webp";
+  const bytes = Buffer.from(match[2], "base64");
+  if (bytes.length === 0 || bytes.length > 10 * 1024 * 1024) throw new Error(errors.size);
+  assertUploadSignature(bytes, contentType);
+  const extension = contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1];
+  const safeName = input.fileName.replace(/[^a-zA-Z0-9-_]/g, "-").slice(0, 80) || fallbackName;
+  const stored = await storagePut(`${folder}/${safeName}.${extension}`, bytes, contentType);
+  return { stored, contentType, bytes: bytes.length };
 }
 
 export async function uploadProductImage(input: { dataUrl: string; fileName: string }, adminUserId: number) {
-  const match = input.dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
-  if (!match) throw new Error("Only JPEG, PNG, and WEBP image uploads are supported");
-  const contentType = match[1] as "image/jpeg" | "image/png" | "image/webp";
-  const bytes = Buffer.from(match[2], "base64");
-  if (bytes.length === 0 || bytes.length > 10 * 1024 * 1024) throw new Error("Image files must be between 1 byte and 10 MB");
-  assertUploadSignature(bytes, contentType);
-  const extension = contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1];
-  const safeName = input.fileName.replace(/[^a-zA-Z0-9-_]/g, "-").slice(0, 80) || "product";
-  const stored = await storagePut(`catalogue/admin/${safeName}.${extension}`, bytes, contentType);
+  const { stored } = await storeImageUpload(input, "catalogue/admin", "product", { type: "Only JPEG, PNG, and WEBP image uploads are supported", size: "Image files must be between 1 byte and 10 MB" });
   await logAdminActivity(adminUserId, "product_image.uploaded", "product_image", null, { key: stored.key });
   return stored;
 }
 
-
 export async function uploadCategoryImage(input: { dataUrl: string; fileName: string }, adminUserId: number) {
-  const match = input.dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
-  if (!match) throw new Error("Поддържат се само JPEG, PNG и WEBP снимки.");
-  const contentType = match[1] as "image/jpeg" | "image/png" | "image/webp";
-  const bytes = Buffer.from(match[2], "base64");
-  if (bytes.length === 0 || bytes.length > 10 * 1024 * 1024) throw new Error("Снимката трябва да е между 1 байт и 10 MB.");
-  assertUploadSignature(bytes, contentType);
-  const extension = contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1];
-  const safeName = input.fileName.replace(/[^a-zA-Z0-9-_]/g, "-").slice(0, 80) || "category";
-  const stored = await storagePut(`catalogue/categories/${safeName}.${extension}`, bytes, contentType);
-  await logAdminActivity(adminUserId, "category_image.uploaded", "category_asset", null, { key: stored.key, contentType, bytes: bytes.length });
+  const { stored, contentType, bytes } = await storeImageUpload(input, "catalogue/categories", "category", { type: "Поддържат се само JPEG, PNG и WEBP снимки.", size: "Снимката трябва да е между 1 байт и 10 MB." });
+  await logAdminActivity(adminUserId, "category_image.uploaded", "category_asset", null, { key: stored.key, contentType, bytes });
   return stored;
 }
 

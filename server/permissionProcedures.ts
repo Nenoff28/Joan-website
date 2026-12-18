@@ -21,7 +21,13 @@ function forwardedHosts(value: string | string[] | undefined) {
   });
 }
 
+/**
+ * One same-origin rule for every state-changing request (admin and customer auth). Browsers send Origin on these
+ * POSTs; a missing Origin is allowed for server-side callers, an explicit cross-site Origin or Fetch Metadata is not.
+ */
 export function isTrustedMutationOrigin(req: { headers: Record<string, string | string[] | undefined> }) {
+  const fetchSite = req.headers["sec-fetch-site"];
+  if ((Array.isArray(fetchSite) ? fetchSite[0] : fetchSite) === "cross-site") return false;
   const originHeader = req.headers.origin;
   if (!originHeader || Array.isArray(originHeader)) return true;
   try {

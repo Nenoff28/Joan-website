@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "./_core/context";
 
 const service = vi.hoisted(() => ({
-  adjustProductStock: vi.fn(),
   saveProductStockChanges: vi.fn(),
   activateAdminBrochure: vi.fn(),
   archiveAdminBrochure: vi.fn(),
@@ -162,13 +161,6 @@ describe("administrator management procedures", () => {
     await expect(caller.admin.deleteContactEnquiry({ id: 13 })).resolves.toBeUndefined();
     expect(service.deleteOrderRequest).toHaveBeenCalledWith(12, 17, "Admin");
     expect(service.deleteContactEnquiry).toHaveBeenCalledWith(13, 17, "Admin");
-  });
-
-  it("passes a bounded inventory adjustment to the authenticated administrator service", async () => {
-    service.adjustProductStock.mockResolvedValueOnce({ id: 9, stockQuantity: 7 });
-    const caller = appRouter.createCaller(adminContext());
-    await expect(caller.admin.adjustStock({ id: 9, delta: 2 })).resolves.toEqual({ id: 9, stockQuantity: 7 });
-    expect(service.adjustProductStock).toHaveBeenCalledWith(9, 2, 17);
   });
 
   it("passes a batch of absolute inventory quantities to the authenticated administrator service", async () => {

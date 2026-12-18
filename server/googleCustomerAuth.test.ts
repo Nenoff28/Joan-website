@@ -52,7 +52,7 @@ describe("Google customer OIDC configuration", () => {
   });
 
   it("creates a short-lived signed HttpOnly state cookie and S256 authorization request", async () => {
-    process.env.JWT_SECRET = "test-only-session-secret";
+    process.env.JWT_SECRET = "a3f1c9e07b5d2486f0e1d3c5b7a99e2f4c6d8b0a1e3f5c7d9b2a4c6e8f0a1b3c";
     process.env.GOOGLE_CLIENT_ID = "client-id.apps.googleusercontent.com";
     process.env.GOOGLE_CLIENT_SECRET = "test-only-client-secret";
     delete process.env.GOOGLE_REDIRECT_URI;
@@ -75,8 +75,8 @@ describe("Google customer OIDC configuration", () => {
   });
 
   it("uses the dedicated customer session secret when it is configured", () => {
-    const legacySecret = "legacy";
-    const customerSecret = "customer";
+    const legacySecret = "0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c";
+    const customerSecret = "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0";
     process.env.JWT_SECRET = legacySecret;
     process.env.JOAN_CUSTOMER_SESSION_SECRET = customerSecret;
 

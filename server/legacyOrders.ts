@@ -1,7 +1,7 @@
 import { eq, inArray } from "drizzle-orm";
 import { parse } from "csv-parse/sync";
 import { customerProfiles, legacyCustomerOrderLines, legacyCustomerOrders } from "../drizzle/schema";
-import { getDb } from "./db";
+import { requireDb } from "./dbAccess";
 
 const MAX_LEGACY_ORDER_IMPORT_BYTES = 8 * 1024 * 1024;
 
@@ -43,13 +43,6 @@ export type LegacyOrderImportPreview = {
   orderStatusCounts: Record<string, number>;
   currencyCounts: Record<string, number>;
 };
-
-function requiredDb() {
-  return getDb().then((db) => {
-    if (!db) throw new Error("Database connection is unavailable");
-    return db;
-  });
-}
 
 function text(value: unknown, maxLength = 512) {
   return String(value ?? "").trim().slice(0, maxLength);
@@ -176,7 +169,7 @@ export function previewLegacyOrders(base64: string) {
 export async function importLegacyOrders(base64: string) {
   const { orders, preview } = collectLegacyOrders(base64);
   if (!orders.length || preview.malformedRows) throw new Error("Файлът с поръчки има невалидни редове и не може да бъде импортиран.");
-  const db = await requiredDb();
+  const db = await requireDb();
   const profiles = await db.select({ id: customerProfiles.id, legacyCustomerId: customerProfiles.legacyCustomerId, email: customerProfiles.email }).from(customerProfiles);
   if (!profiles.length) throw new Error("Първо импортирайте и проверете клиентските профили, преди да прехвърлите историческите поръчки.");
   const profileByLegacyId = new Map(profiles.map((profile) => [profile.legacyCustomerId, profile.id]));
@@ -219,7 +212,7 @@ export async function importLegacyOrders(base64: string) {
 }
 
 export async function getHistoricalOrdersForCustomer(customerId: number) {
-  const db = await requiredDb();
+  const db = await requireDb();
   const orders = await db.select().from(legacyCustomerOrders).where(eq(legacyCustomerOrders.customerId, customerId)).orderBy(legacyCustomerOrders.orderedAt);
   if (!orders.length) return [];
   const lines = await db.select().from(legacyCustomerOrderLines).where(inArray(legacyCustomerOrderLines.legacyOrderRecordId, orders.map((order) => order.id)));

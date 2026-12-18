@@ -39,7 +39,6 @@ const fixtures = vi.hoisted(() => {
   };
   const catalogueService = {
     activateAdminBrochure: vi.fn(),
-    adjustProductStock: vi.fn(),
     archiveAdminBrochure: vi.fn(),
     createAdminProduct: vi.fn(),
     createContactEnquiry: vi.fn(),

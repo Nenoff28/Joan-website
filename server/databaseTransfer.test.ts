@@ -6,6 +6,7 @@ describe("database transfer", () => {
     const sql = [
       "-- JOAN DATABASE EXPORT v1",
       "SET FOREIGN_KEY_CHECKS=0;",
+      "SET time_zone='+00:00';", // exports run in UTC so dates restore unshifted
       "DROP TABLE IF EXISTS `demo`;",
       "CREATE TABLE `demo` (`id` int NOT NULL);",
       "INSERT INTO `demo` (`id`) VALUES (1);",

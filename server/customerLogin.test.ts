@@ -4,8 +4,8 @@ const getDbMock = vi.hoisted(() => vi.fn());
 vi.mock("./db", () => ({ getDb: getDbMock }));
 vi.mock("./_core/env", () => ({ ENV: { customerSessionSecret: "test-secret-for-login-tests" } }));
 
-import { clientAddress } from "./customerAuthRouter";
-import { consumeCustomerAuthRateLimit, hashCustomerPassword, isDuplicateDatabaseError, loginCustomer, normalizeStaffUsername, verifyCustomerPassword } from "./customerAccounts";
+import { consumeCustomerAuthRateLimit, hashCustomerPassword, loginCustomer, normalizeStaffUsername, verifyCustomerPassword } from "./customerAccounts";
+import { isDuplicateDatabaseError } from "./dbAccess";
 
 /** Fake drizzle chain: select().from().innerJoin().where().limit() resolves to `rows`; update().set().where() records the patch. */
 function fakeDb(rows: unknown[]) {
@@ -23,12 +23,15 @@ function fakeDb(rows: unknown[]) {
 }
 
 const password = "A correct horse battery staple";
+const passwordHash = await hashCustomerPassword(password);
 function account(overrides: { failedLoginCount?: number; lockedUntil?: Date | null; accountStatus?: string } = {}) {
   return [{
     profile: { id: 5, accountStatus: overrides.accountStatus ?? "active" },
-    credential: { id: 9, passwordHash: hashCustomerPassword(password), sessionVersion: 3, failedLoginCount: overrides.failedLoginCount ?? 0, lockedUntil: overrides.lockedUntil ?? null },
+    credential: { id: 9, passwordHash, sessionVersion: 3, failedLoginCount: overrides.failedLoginCount ?? 0, lockedUntil: overrides.lockedUntil ?? null },
   }];
 }
+/** Each test uses its own account so the per-process brute-force counters never leak between tests. */
+const someone = () => `client-${Math.random().toString(36).slice(2)}@example.com`;
 const response = () => ({ cookie: vi.fn() });
 
 describe("customer login", () => {
@@ -38,7 +41,7 @@ describe("customer login", () => {
     const { db, patches } = fakeDb(account({ failedLoginCount: 2 }));
     getDbMock.mockResolvedValue(db);
     const res = response();
-    await loginCustomer("Client@Example.com", password, res);
+    await loginCustomer(someone(), password, res);
     expect(res.cookie).toHaveBeenCalledTimes(1);
     expect(patches[0]).toMatchObject({ failedLoginCount: 0, lockedUntil: null });
   });
@@ -68,21 +71,46 @@ describe("customer login", () => {
     expect(wheres).toHaveLength(0);
   });
 
-  it("counts a wrong password and locks the account on the 5th failure", async () => {
+  it("does not lock the account in the database on wrong passwords (no lock-out by strangers)", async () => {
     const { db, patches } = fakeDb(account({ failedLoginCount: 4 }));
     getDbMock.mockResolvedValue(db);
     const res = response();
-    await expect(loginCustomer("client@example.com", "wrong password here", res)).rejects.toThrow("Невалиден имейл или парола.");
+    await expect(loginCustomer(someone(), "wrong password here", res, "198.51.100.1")).rejects.toThrow("Невалиден имейл или парола.");
     expect(res.cookie).not.toHaveBeenCalled();
-    expect(patches[0].lockedUntil).toBeInstanceOf(Date);
+    expect(patches[0]).not.toHaveProperty("lockedUntil");
   });
 
-  it("refuses a locked account even with the correct password", async () => {
+  it("ignores a lock left in the database by the old lock-out rule", async () => {
     const { db } = fakeDb(account({ lockedUntil: new Date(Date.now() + 60_000) }));
     getDbMock.mockResolvedValue(db);
     const res = response();
-    await expect(loginCustomer("client@example.com", password, res)).rejects.toThrow("заключен");
-    expect(res.cookie).not.toHaveBeenCalled();
+    await loginCustomer(someone(), password, res, "198.51.100.2");
+    expect(res.cookie).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks one address after 5 wrong passwords for an account, but not other addresses", async () => {
+    const { db } = fakeDb(account());
+    getDbMock.mockResolvedValue(db);
+    const victim = someone();
+    for (let attempt = 0; attempt < 5; attempt += 1) await expect(loginCustomer(victim, "wrong", response(), "203.0.113.66")).rejects.toThrow("Невалиден имейл или парола.");
+    await expect(loginCustomer(victim, password, response(), "203.0.113.66")).rejects.toThrow("Твърде много");
+    const owner = response();
+    await loginCustomer(victim, password, owner, "192.0.2.10");
+    expect(owner.cookie).toHaveBeenCalledTimes(1);
+  });
+
+  it("caps guesses per account across addresses, yet the owner's known address still signs in", async () => {
+    const { db } = fakeDb(account());
+    getDbMock.mockResolvedValue(db);
+    const victim = someone();
+    await loginCustomer(victim, password, response(), "192.0.2.20"); // the owner's usual address becomes known
+    for (let address = 0; address < 4; address += 1)
+      for (let attempt = 0; attempt < 5; attempt += 1)
+        await expect(loginCustomer(victim, "wrong", response(), `203.0.113.${address}`)).rejects.toThrow("Невалиден имейл или парола.");
+    await expect(loginCustomer(victim, password, response(), "203.0.113.200")).rejects.toThrow("Твърде много");
+    const owner = response();
+    await loginCustomer(victim, password, owner, "192.0.2.20");
+    expect(owner.cookie).toHaveBeenCalledTimes(1);
   });
 
   it("refuses accounts that are not active", async () => {
@@ -108,18 +136,13 @@ describe("staff username and password hashing", () => {
     expect(isDuplicateDatabaseError(new Error("Failed query: params Unique duplicate"))).toBe(false);
   });
 
-  it("hashes short admin-set passwords but refuses an empty one", () => {
-    expect(verifyCustomerPassword("123", hashCustomerPassword("123"))).toBe(true);
-    expect(() => hashCustomerPassword("")).toThrow();
+  it("hashes short admin-set passwords but refuses an empty one", async () => {
+    expect(await verifyCustomerPassword("123", await hashCustomerPassword("123"))).toBe(true);
+    await expect(hashCustomerPassword("")).rejects.toThrow();
   });
 });
 
-describe("visitor address and throttling", () => {
-  it("uses the last forwarded hop, which the hosting proxy added, not a client-supplied first hop", () => {
-    expect(clientAddress({ headers: { "x-forwarded-for": "6.6.6.6, 203.0.113.9" } })).toBe("203.0.113.9");
-    expect(clientAddress({ headers: {}, socket: { remoteAddress: "10.0.0.1" } })).toBe("10.0.0.1");
-  });
-
+describe("throttling", () => {
   it("allows 8 attempts per key, then blocks, and keeps other keys independent", () => {
     const key = `test:${Math.random()}`;
     for (let attempt = 0; attempt < 8; attempt += 1) expect(consumeCustomerAuthRateLimit(key)).toBe(true);
