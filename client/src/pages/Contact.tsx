@@ -14,7 +14,8 @@ import {
   Phone,
   Send,
 } from "lucide-react";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { runExclusive } from "@/lib/submitGuard";
 import { toast } from "sonner";
 
 const subjects = {
@@ -48,6 +49,7 @@ export default function Contact() {
   const [formError, setFormError] = useState<string | null>(null);
   const [phone, setPhone] = useState("");
   const status = useStoreStatus();
+  const submitLock = useRef(false);
   const enquiry = trpc.contact.createEnquiry.useMutation({
     onSuccess: result => {
       setReference(result.referenceNumber);
@@ -90,14 +92,12 @@ export default function Contact() {
       );
       return;
     }
-    enquiry.mutate(
-      { fullName, email, phone: phone.trim() || null, subject, message },
-      {
-        onSuccess: () => {
-          formElement.reset();
-          setPhone("");
-        },
-      }
+    // The hook's onError already shows the failure; the catch only keeps the rejection from going unhandled.
+    void runExclusive(submitLock, () =>
+      enquiry.mutateAsync({ fullName, email, phone: phone.trim() || null, subject, message }).then(() => {
+        formElement.reset();
+        setPhone("");
+      }, () => undefined)
     );
   }
   return (

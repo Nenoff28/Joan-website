@@ -1,19 +1,17 @@
 /** Joan operations console: live store control without invented customer, sales, or stock data. */
 import DashboardLayout from "@/components/DashboardLayout";
-import AdminUsersRoles from "@/components/AdminUsersRoles";
-import AdminCategoriesEditor from "@/components/AdminCategoriesEditor";
-import AdminAIContent from "./AdminAIContent";
-import AdminManualContent from "./AdminManualContent";
-import AdminDatabaseTransfer from "./AdminDatabaseTransfer";
-import AdminIntegrations from "./AdminIntegrations";
-import AdminBrochures from "./AdminBrochures";
-import { formatDate, AccessDeniedState, EmptyState, ErrorState, LoadingState, ReadOnlyBadge, ShellHeading, can, type AdminPageProps } from "./AdminShared";
+import { euro, formatDate, AccessDeniedState, EmptyState, ErrorState, LoadingState, ReadOnlyBadge, ShellHeading, can, heavyAdminQuery, type AdminPageProps } from "./AdminShared";
 import { trpc } from "@/lib/trpc";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 import { latinPathToken, type CategoryNode } from "@/lib/categoryHierarchy";
 import { ALL_PERMISSIONS, canVisitAdminSection, firstAdminPath } from "@shared/permissions";
 import { productPayloadSchema, productFieldErrors, readableProductError } from "@shared/productValidation";
 import { productImageType, readProductImage, uploadProductImagesSequentially } from "@/lib/productImageUpload";
+import { useDraft } from "@/hooks/useDraft";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { keepPreviousData } from "@tanstack/react-query";
+import { priceCents } from "@/lib/price";
+import { productQualityIssues } from "@shared/productQuality";
 import {
   AlertTriangle,
   Archive,
@@ -37,21 +35,19 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { ChangeEvent, DragEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Legend,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-	YAxis,
-} from "recharts";
+import { ChangeEvent, DragEvent, FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link, useLocation } from "wouter";
+
+// Sections with heavy dependencies (pdf.js, recharts) or rare use load on first visit, not with every admin page. Admin is client-only, so no SSR Suspense. Declared after every import: Vite dev turns imports into consts.
+const AdminUsersRoles = lazy(() => import("@/components/AdminUsersRoles"));
+const AdminCategoriesEditor = lazy(() => import("@/components/AdminCategoriesEditor"));
+const AdminAIContent = lazy(() => import("./AdminAIContent"));
+const AdminManualContent = lazy(() => import("./AdminManualContent"));
+const AdminDatabaseTransfer = lazy(() => import("./AdminDatabaseTransfer"));
+const AdminIntegrations = lazy(() => import("./AdminIntegrations"));
+const AdminBrochures = lazy(() => import("./AdminBrochures"));
+const AdminReportingCharts = lazy(() => import("./AdminReportingCharts"));
 
 type Availability = "in_stock" | "on_request" | "out_of_stock";
 type AdminProductSort = "updated-desc" | "name-asc" | "name-desc" | "category-asc" | "category-desc" | "price-asc" | "price-desc" | "availability-asc" | "availability-desc" | "publication-asc" | "publication-desc" | "quality-asc" | "quality-desc" | "stock-desc" | "stock-asc";
@@ -121,6 +117,8 @@ type AdminProduct = {
   isActive: boolean;
   isArchived?: boolean;
 };
+/** What the promotion pickers and editor use; the server sends only these fields. */
+type PromotionProduct = Pick<AdminProduct, "id" | "name" | "sku" | "image" | "price" | "oldPrice" | "discount" | "isActive" | "availability" | "availabilityCode">;
 type AdminOrderItem = {
   id: number;
   productName: string;
@@ -205,11 +203,7 @@ const categoryNodeCount = (nodes: CategoryNode[]): number =>
 const flattenProductCategories = (nodes: ProductCategoryOption[], depth = 0): Array<ProductCategoryOption & { depth: number }> =>
   nodes.flatMap(node => [{ ...node, depth }, ...flattenProductCategories(node.children ?? [], depth + 1)]);
 
-const money = (value?: string) => value?.replace("€", "") ?? "";
-const euro = (value: number) =>
-  new Intl.NumberFormat("bg-BG", { style: "currency", currency: "EUR" }).format(
-    value
-  );
+const money = (value?: string) => { const cents = priceCents(value); return cents === null ? "" : (cents / 100).toFixed(2); };
 
 type StaffPermissionState = {
   permissions: readonly string[];
@@ -241,7 +235,7 @@ function AdminOverview({ permissions }: AdminPageProps) {
   const canDashboard = can(permissions, "dashboard.read");
   const canCreateProducts = can(permissions, "products.write");
   const summary = trpc.admin.summary.useQuery(undefined, { enabled: canDashboard });
-  const operations = trpc.admin.operations.useQuery(undefined, { enabled: canDashboard });
+  const operations = trpc.admin.operations.useQuery(undefined, { enabled: canDashboard, ...heavyAdminQuery });
   if (summary.isLoading || operations.isLoading) return <LoadingState />;
   if (!summary.data || !operations.data) return <ErrorState />;
   const metrics = operations.data.metrics;
@@ -319,10 +313,13 @@ function AdminOverview({ permissions }: AdminPageProps) {
           </button>
         ))}
       </div>
-      <AdminReportingCharts
-        daily={operations.data.reporting.charts.daily}
-        monthly={operations.data.reporting.charts.monthly}
-      />
+      {/* Own boundary: while the chart chunk loads, the rest of the overview stays on screen. */}
+      <Suspense fallback={<LoadingState />}>
+        <AdminReportingCharts
+          daily={operations.data.reporting.charts.daily}
+          monthly={operations.data.reporting.charts.monthly}
+        />
+      </Suspense>
       <section className="admin-panel admin-reporting-panel">
         <div className="admin-panel-head">
           <div>
@@ -527,146 +524,6 @@ function AdminReportCard({
   );
 }
 
-type AdminChartPoint = {
-  key: string;
-  label: string;
-  requestCount: number;
-  requestedValueEur: number;
-  confirmedRequestValueEur: number;
-};
-function AdminReportingCharts({
-  daily,
-  monthly,
-}: {
-  daily: AdminChartPoint[];
-  monthly: AdminChartPoint[];
-}) {
-  const tooltip = (value: number | string, name: string) => [
-    name === "Заявки" ? value : euro(Number(value)),
-    name,
-  ];
-  return (
-    <section
-      className="admin-chart-section"
-      aria-labelledby="admin-chart-title"
-    >
-      <div className="admin-panel-head">
-        <div>
-          <p className="admin-kicker">ИНТЕРАКТИВЕН ПРЕГЛЕД</p>
-          <h2 id="admin-chart-title">Динамика на заявките</h2>
-          <p className="admin-report-caption">
-            Посочете период от графиката за точна стойност. „Стойност на заявки“
-            изключва отменените записи и не е отчетен приход.
-          </p>
-        </div>
-      </div>
-      <div className="admin-chart-grid">
-        <article className="admin-chart-card">
-          <div>
-            <h3>Заявки по дни</h3>
-            <p>Последни 14 календарни дни</p>
-          </div>
-          <div
-            className="admin-chart-canvas"
-            aria-label="Стълбовидна графика за броя заявки по дни"
-          >
-            <ResponsiveContainer width="100%" height={270}>
-              <BarChart
-                data={daily}
-                margin={{ top: 14, right: 10, left: -18, bottom: 0 }}
-              >
-                <CartesianGrid vertical={false} stroke="#e2e6df" />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fill: "#677171", fontSize: 10 }}
-                  tickLine={false}
-                  axisLine={false}
-                  interval="preserveStartEnd"
-                />
-                <YAxis
-                  allowDecimals={false}
-                  tick={{ fill: "#677171", fontSize: 10 }}
-                  tickLine={false}
-                  axisLine={false}
-                />
-                <Tooltip
-                  cursor={{ fill: "rgba(215,25,32,.06)" }}
-                  formatter={tooltip}
-                  labelFormatter={label => `Дата: ${label}`}
-                />
-                <Bar
-                  dataKey="requestCount"
-                  name="Заявки"
-                  fill="#d71920"
-                  radius={[2, 2, 0, 0]}
-                  maxBarSize={28}
-                />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </article>
-        <article className="admin-chart-card">
-          <div>
-            <h3>Стойност на заявки по месеци</h3>
-            <p>Последни 12 календарни месеца</p>
-          </div>
-          <div
-            className="admin-chart-canvas"
-            aria-label="Линейна графика за стойността на заявки по месеци"
-          >
-            <ResponsiveContainer width="100%" height={270}>
-              <LineChart
-                data={monthly}
-                margin={{ top: 14, right: 10, left: 8, bottom: 0 }}
-              >
-                <CartesianGrid vertical={false} stroke="#e2e6df" />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fill: "#677171", fontSize: 10 }}
-                  tickLine={false}
-                  axisLine={false}
-                  interval="preserveStartEnd"
-                />
-                <YAxis
-                  tick={{ fill: "#677171", fontSize: 10 }}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={value => `${value}€`}
-                  width={38}
-                />
-                <Tooltip
-                  formatter={tooltip}
-                  labelFormatter={label => `Период: ${label}`}
-                />
-                <Legend
-                  wrapperStyle={{ fontFamily: "Manrope", fontSize: "11px" }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="requestedValueEur"
-                  name="Стойност на заявки"
-                  stroke="#d71920"
-                  strokeWidth={2.5}
-                  dot={{ r: 3, fill: "#d71920" }}
-                  activeDot={{ r: 5 }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="confirmedRequestValueEur"
-                  name="Потвърдени заявки"
-                  stroke="#347b59"
-                  strokeWidth={2.5}
-                  dot={{ r: 3, fill: "#347b59" }}
-                  activeDot={{ r: 5 }}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </article>
-      </div>
-    </section>
-  );
-}
 
 function AdminProducts({ permissions }: AdminPageProps) {
   const utils = trpc.useUtils();
@@ -679,8 +536,6 @@ function AdminProducts({ permissions }: AdminPageProps) {
   // Fetch the small category list BEFORE batching the large catalogue queries.
   const categoriesQuery = trpc.admin.productCategories.useQuery(undefined, { enabled: canReadCategories || canWriteProducts, staleTime: 600_000, refetchOnWindowFocus: false });
   const catalogueReady = !canWriteProducts || Boolean(categoriesQuery.data);
-  const productsQuery = trpc.admin.products.useQuery(showArchived ? { includeArchived: true } : undefined, { enabled: canReadProducts && catalogueReady });
-  const operations = trpc.admin.operations.useQuery(undefined, { enabled: canReadProducts && catalogueReady });
   const uploadImage = trpc.admin.uploadProductImage.useMutation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRefs = useRef<Array<HTMLInputElement | null>>([]);
@@ -699,6 +554,8 @@ function AdminProducts({ permissions }: AdminPageProps) {
     setPage(1);
     await Promise.all([
       utils.admin.products.invalidate(),
+      utils.admin.productList.invalidate(),
+      utils.admin.productIds.invalidate(),
       utils.admin.operations.invalidate(),
       utils.catalogue.page.invalidate(),
       utils.catalogue.product.invalidate(),
@@ -756,16 +613,22 @@ function AdminProducts({ permissions }: AdminPageProps) {
   const [publicationFilter, setPublicationFilter] = useState<"all" | "published" | "hidden" | "archived">("all");
   const [productSort, setProductSort] = useState<AdminProductSort>("updated-desc");
   const [page, setPage] = useState(1);
+  const searchTerm = useDebouncedValue(search.trim());
+  // The server filters, sorts and pages; the browser holds 50 products instead of the whole catalogue.
+  const listFilters = { includeArchived: showArchived || undefined, search: searchTerm || undefined, brand: brandFilter || undefined, categoryId: categoryFilter ? Number(categoryFilter) : undefined, availability: availabilityFilter, publication: publicationFilter, qualityOnly: qualityOnly || undefined };
+  const productsQuery = trpc.admin.productList.useQuery({ ...listFilters, sort: productSort, page, pageSize: 50 }, { enabled: canReadProducts && catalogueReady, ...heavyAdminQuery, placeholderData: keepPreviousData });
+  const productIdsQuery = trpc.admin.productIds.useQuery(listFilters, { enabled: canWriteProducts && catalogueReady, ...heavyAdminQuery, placeholderData: keepPreviousData });
+  useEffect(() => setPage(1), [searchTerm]);
   const categoryOptions = useMemo<ProductCategoryOption[]>(() => {
     if (canReadCategories || canWriteProducts) return (categoriesQuery.data ?? []) as ProductCategoryOption[];
     const derived = new Map<number, { id: number; label: string }>();
-    (productsQuery.data ?? []).forEach(product => {
+    (productsQuery.data?.products ?? []).forEach(product => {
       if (!derived.has(product.categoryId)) derived.set(product.categoryId, { id: product.categoryId, label: product.categoryName });
     });
     return Array.from(derived.values());
   }, [canReadCategories, canWriteProducts, categoriesQuery.data, productsQuery.data]);
   const flatCategoryOptions = useMemo(() => flattenProductCategories(categoryOptions), [categoryOptions]);
-  const brandOptions = useMemo(() => Array.from(new Set((productsQuery.data ?? []).map(product => product.brand?.trim()).filter((brand): brand is string => Boolean(brand)))).sort((a, b) => a.localeCompare(b, "bg")), [productsQuery.data]);
+  const brandOptions = productsQuery.data?.brands ?? [];
   const subcategoryLevels = useMemo(() => {
     const levels: ProductCategoryOption[][] = [];
     let options = categoryOptions.find(category => category.id === form.categoryId)?.children ?? [];
@@ -790,61 +653,22 @@ function AdminProducts({ permissions }: AdminPageProps) {
     const timer = window.setTimeout(() => descriptionRef.current?.focus(), 0);
     return () => window.clearTimeout(timer);
   }, [form.id]);
-  const issueIds = useMemo(
-    () =>
-      new Set(operations.data?.qualityQueue.map(product => product.id) ?? []),
-    [operations.data]
-  );
-  const priceValue = (product: AdminProduct) => Number.parseFloat(product.price?.replace(/[^0-9,.-]/g, "").replace(",", ".") ?? "") || 0;
-  const availabilityRank: Record<Availability, number> = { in_stock: 0, on_request: 1, out_of_stock: 2 };
-  const publicationRank = (product: AdminProduct) => product.isArchived ? 2 : product.isActive ? 0 : 1;
-  const qualityRank = (product: AdminProduct) => issueIds.has(product.id) ? 0 : 1;
-  const hiddenProductCount = (productsQuery.data ?? []).filter(product => !product.isActive && !product.isArchived).length;
   const sortDirection = (asc: AdminProductSort, desc: AdminProductSort): "asc" | "desc" | null => productSort === asc ? "asc" : productSort === desc ? "desc" : null;
   const toggleColumnSort = (asc: AdminProductSort, desc: AdminProductSort) => {
     setProductSort(current => current === asc ? desc : asc);
     setPage(1);
   };
-  const visibleProducts = useMemo(() => {
-    const normalizedSearch = search.trim().toLocaleLowerCase("bg");
-    const filtered = (productsQuery.data ?? []).filter(product => {
-      const searchable = `${product.name} ${product.brand ?? ""} ${product.sku ?? ""}`.toLocaleLowerCase("bg");
-      const matchesBrand = !brandFilter || product.brand === brandFilter;
-      const matchesCategory = !categoryFilter || product.categoryId === Number(categoryFilter) || product.subcategoryIds?.includes(Number(categoryFilter));
-      const matchesAvailability = availabilityFilter === "all" || product.availabilityCode === availabilityFilter;
-      const matchesPublication = publicationFilter === "all"
-        || (publicationFilter === "published" && product.isActive && !product.isArchived)
-        || (publicationFilter === "hidden" && !product.isActive && !product.isArchived)
-        || (publicationFilter === "archived" && product.isArchived);
-      return searchable.includes(normalizedSearch) && matchesBrand && matchesCategory && matchesAvailability && matchesPublication && (!qualityOnly || issueIds.has(product.id));
-    });
-    return filtered.sort((a, b) => {
-      if (productSort === "category-asc") return a.categoryName.localeCompare(b.categoryName, "bg") || a.name.localeCompare(b.name, "bg");
-      if (productSort === "category-desc") return b.categoryName.localeCompare(a.categoryName, "bg") || a.name.localeCompare(b.name, "bg");
-      if (productSort === "price-asc") return priceValue(a) - priceValue(b) || a.name.localeCompare(b.name, "bg");
-      if (productSort === "price-desc") return priceValue(b) - priceValue(a) || a.name.localeCompare(b.name, "bg");
-      if (productSort === "availability-asc") return availabilityRank[a.availabilityCode ?? "on_request"] - availabilityRank[b.availabilityCode ?? "on_request"] || a.name.localeCompare(b.name, "bg");
-      if (productSort === "availability-desc") return availabilityRank[b.availabilityCode ?? "on_request"] - availabilityRank[a.availabilityCode ?? "on_request"] || a.name.localeCompare(b.name, "bg");
-      if (productSort === "publication-asc") return publicationRank(a) - publicationRank(b) || a.name.localeCompare(b.name, "bg");
-      if (productSort === "publication-desc") return publicationRank(b) - publicationRank(a) || a.name.localeCompare(b.name, "bg");
-      if (productSort === "quality-asc") return qualityRank(a) - qualityRank(b) || a.name.localeCompare(b.name, "bg");
-      if (productSort === "quality-desc") return qualityRank(b) - qualityRank(a) || a.name.localeCompare(b.name, "bg");
-      if (productSort === "name-asc") return a.name.localeCompare(b.name, "bg");
-      if (productSort === "name-desc") return b.name.localeCompare(a.name, "bg");
-      if (productSort === "stock-desc") return (b.stockQuantity ?? 0) - (a.stockQuantity ?? 0) || a.name.localeCompare(b.name, "bg");
-      if (productSort === "stock-asc") return (a.stockQuantity ?? 0) - (b.stockQuantity ?? 0) || a.name.localeCompare(b.name, "bg");
-      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-    });
-  }, [productsQuery.data, search, brandFilter, categoryFilter, availabilityFilter, publicationFilter, productSort, qualityOnly, issueIds]);
   const pageSize = 50;
-  const totalPages = Math.max(1, Math.ceil(visibleProducts.length / pageSize));
-  const currentPage = Math.min(page, totalPages);
-  const pageProducts = visibleProducts.slice(
-    (currentPage - 1) * pageSize,
-    currentPage * pageSize
-  );
-  const selectedVisibleCount = visibleProducts.reduce((count, product) => count + (selectedProductIds.has(product.id) ? 1 : 0), 0);
-  const allVisibleSelected = visibleProducts.length > 0 && selectedVisibleCount === visibleProducts.length;
+  const listData = productsQuery.data;
+  const pageProducts = listData?.products ?? [];
+  const totalProducts = listData?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(totalProducts / pageSize));
+  const currentPage = listData?.page ?? page;
+  const needsReview = (product: AdminProduct) => product.isActive && !product.isArchived && productQualityIssues(product).length > 0;
+  // Selection spans every page: the ids of all products matching the filters come in one light query.
+  const matchingIds = productIdsQuery.data ?? [];
+  const selectedVisibleCount = matchingIds.reduce((count, id) => count + (selectedProductIds.has(id) ? 1 : 0), 0);
+  const allVisibleSelected = matchingIds.length > 0 && selectedVisibleCount === matchingIds.length;
   function toggleProductSelection(id: number, checked: boolean) {
     setSelectedProductIds(current => {
       const next = new Set(current);
@@ -855,12 +679,12 @@ function AdminProducts({ permissions }: AdminPageProps) {
   function toggleAllVisibleProducts(checked: boolean) {
     setSelectedProductIds(current => {
       const next = new Set(current);
-      visibleProducts.forEach(product => checked ? next.add(product.id) : next.delete(product.id));
+      matchingIds.forEach(id => checked ? next.add(id) : next.delete(id));
       return next;
     });
   }
   const saving = createProduct.isPending || updateProduct.isPending || archiveProduct.isPending || setProductsActive.isPending;
-  const editingProduct = form.id ? (productsQuery.data ?? []).find(product => product.id === form.id) ?? savedProduct : null;
+  const editingProduct = form.id ? pageProducts.find(product => product.id === form.id) ?? savedProduct : null;
   const suggestedSlug = form.name.trim() ? latinPathToken(form.name) : "";
   const galleryUrls = textLines(form.galleryText).slice(0, 10);
   const incompleteTechnicalRows = form.technicalRows.some(
@@ -1598,7 +1422,7 @@ function AdminProducts({ permissions }: AdminPageProps) {
               }}>
                 <option value="all">Всички статуси</option>
                 <option value="published">Само публикувани</option>
-                <option value="hidden">Само скрити ({hiddenProductCount.toLocaleString("bg-BG")})</option>
+                <option value="hidden">Само скрити ({(listData?.hiddenCount ?? 0).toLocaleString("bg-BG")})</option>
                 <option value="archived">Само премахнати</option>
               </select>
             </label>
@@ -1621,7 +1445,7 @@ function AdminProducts({ permissions }: AdminPageProps) {
               }}
             >
               <Filter size={15} /> Нужда от проверка (
-              {operations.data?.qualityQueue.length ?? 0})
+              {(listData?.reviewCount ?? 0).toLocaleString("bg-BG")})
             </button>
             <label className="admin-checkbox"><input type="checkbox" checked={showArchived} disabled={saving} onChange={event => { setShowArchived(event.target.checked); setPage(1); }} /> Покажи премахнатите</label>
             {canWriteProducts && <div className="admin-bulk-actions" aria-label="Масови действия за видимост">
@@ -1685,7 +1509,7 @@ function AdminProducts({ permissions }: AdminPageProps) {
                         })()}
                       </td>
                       <td className="admin-product-quality">
-                        {issueIds.has(product.id) ? (
+                        {needsReview(product) ? (
                           <span className="admin-quality-flag">
                             <AlertTriangle size={13} /> Проверка
                           </span>
@@ -1718,7 +1542,7 @@ function AdminProducts({ permissions }: AdminPageProps) {
                   ))}
                 </tbody>
               </table>
-              {!visibleProducts.length && (
+              {!pageProducts.length && (
                 <EmptyState
                   icon={Boxes}
                   title="Няма намерени артикули."
@@ -1726,7 +1550,7 @@ function AdminProducts({ permissions }: AdminPageProps) {
                 />
               )}
             </div>
-            {visibleProducts.length > pageSize && (
+            {totalProducts > pageSize && (
               <nav
                 className="catalogue-pagination"
                 aria-label="Страници с администраторски артикули"
@@ -1740,7 +1564,7 @@ function AdminProducts({ permissions }: AdminPageProps) {
                 </button>
                 <span>
                   Страница <b>{currentPage}</b> от {totalPages} ·{" "}
-                  {visibleProducts.length} записа
+                  {totalProducts.toLocaleString("bg-BG")} записа
                 </span>
                 <button
                   type="button"
@@ -1800,21 +1624,26 @@ function AdminInventory({ permissions }: AdminPageProps) {
   const canEditInventoryPermission = can(permissions, "inventory.write");
   const [emergencyMode, setEmergencyMode] = useState(false);
   const canWriteInventory = canEditInventoryPermission && emergencyMode;
-  const operations = trpc.admin.operations.useQuery(undefined, { enabled: canReadInventory });
+  const operations = trpc.admin.operations.useQuery(undefined, { enabled: canReadInventory, ...heavyAdminQuery });
   const [inventorySearchInput, setInventorySearchInput] = useState("");
   const [inventorySearch, setInventorySearch] = useState("");
   const [inventoryCategory, setInventoryCategory] = useState("");
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const inventory = trpc.admin.inventory.useQuery({ query: inventorySearch || undefined, categoryId: inventoryCategory ? Number(inventoryCategory) : undefined }, { enabled: canReadInventory });
-  const [stockDrafts, setStockDrafts] = useState<Record<number, string>>({});
+  const serverStock = useMemo(() => Object.fromEntries((inventory.data?.products ?? []).map(product => [product.id, String(product.stockQuantity ?? 0)])) as Record<number, string>, [inventory.data]);
+  // New search, category or leaving emergency mode starts over (those paths already confirm the discard); a refetch keeps unsaved quantities.
+  const [stockDrafts, setStockDrafts, markStockSaved] = useDraft(`${inventorySearch}|${inventoryCategory}|${emergencyMode}`, serverStock);
   const [stockConfirmOpen, setStockConfirmOpen] = useState(false);
   const [stockSaveError, setStockSaveError] = useState("");
   const saveStock = trpc.admin.saveStockChanges.useMutation({
     onSuccess: async () => {
+      markStockSaved();
       await Promise.all([
         utils.admin.operations.invalidate(),
         utils.admin.inventory.invalidate(),
         utils.admin.products.invalidate(),
+        utils.admin.productList.invalidate(),
+        utils.admin.productIds.invalidate(),
         utils.admin.summary.invalidate(),
       ]);
       setStockConfirmOpen(false);
@@ -1823,10 +1652,6 @@ function AdminInventory({ permissions }: AdminPageProps) {
     },
     onError: error => setStockSaveError(error.message || "Промените не бяха записани."),
   });
-  useEffect(() => {
-    if (!inventory.data) return;
-    setStockDrafts(Object.fromEntries(inventory.data.products.map(product => [product.id, String(product.stockQuantity ?? 0)])));
-  }, [inventory.data]);
   useEffect(() => {
     const timer = window.setTimeout(() => setInventorySearch(inventorySearchInput.trim()), 250);
     return () => window.clearTimeout(timer);
@@ -1950,9 +1775,9 @@ function AdminInventory({ permissions }: AdminPageProps) {
 function AdminPromotions({ permissions }: AdminPageProps) {
   const canReadPromotions = can(permissions, "promotions.read");
   const canWritePromotions = can(permissions, "promotions.write");
-  const operations = trpc.admin.operations.useQuery(undefined, { enabled: canReadPromotions });
+  const operations = trpc.admin.operations.useQuery(undefined, { enabled: canReadPromotions, ...heavyAdminQuery });
   const [categoryId, setCategoryId] = useState<number | null>(null);
-  const productsQuery = trpc.admin.promotionProducts.useQuery(categoryId ? { categoryId } : undefined, { enabled: canReadPromotions });
+  const productsQuery = trpc.admin.promotionProducts.useQuery(categoryId ? { categoryId } : undefined, { enabled: canReadPromotions, ...heavyAdminQuery });
   const categoriesQuery = trpc.admin.promotionCategories.useQuery(undefined, { enabled: canReadPromotions });
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const availableProducts = (productsQuery.data ?? []).filter(
@@ -1991,9 +1816,7 @@ function AdminPromotions({ permissions }: AdminPageProps) {
           <span>Качество на цените</span>
           <b>
             {
-              operations.data.qualityQueue.filter(product =>
-                product.issues.includes("Липсва цена")
-              ).length
+              operations.data.metrics.missingPrice
             }
           </b>
           <p>Артикула са без цена и изискват допълване преди предложение.</p>
@@ -2115,7 +1938,7 @@ function numericProductPrice(value?: string) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function promotionPreviewPrice(product: AdminProduct, mode: "specific" | "campaign", form: { discountPercent: string; fixedPriceEur: string }, rowDrafts: Record<number, PromotionRowDraft>) {
+function promotionPreviewPrice(product: PromotionProduct, mode: "specific" | "campaign", form: { discountPercent: string; fixedPriceEur: string }, rowDrafts: Record<number, PromotionRowDraft>) {
   const base = numericProductPrice(product.price);
   if (base === null) return null;
   const row = mode === "specific" ? rowDrafts[product.id] : undefined;
@@ -2133,7 +1956,7 @@ function promotionPreviewPrice(product: AdminProduct, mode: "specific" | "campai
 const CAMPAIGN_LIST_LIMIT = 100;
 const PRICE_PICKER_LIMIT = 200;
 
-function PromotionCampaignPanel({ products, canWrite, categoryId, categoryTree, onCategoryChange }: { products: AdminProduct[]; canWrite: boolean; categoryId: number | null; categoryTree: PromotionCategoryOption[]; onCategoryChange: (categoryId: number | null) => void }) {
+function PromotionCampaignPanel({ products, canWrite, categoryId, categoryTree, onCategoryChange }: { products: PromotionProduct[]; canWrite: boolean; categoryId: number | null; categoryTree: PromotionCategoryOption[]; onCategoryChange: (categoryId: number | null) => void }) {
   const utils = trpc.useUtils();
   const campaigns = trpc.admin.promotionCampaigns.useQuery(undefined, { enabled: true });
   const [mode, setMode] = useState<"specific" | "campaign">("specific");
@@ -2165,7 +1988,8 @@ function PromotionCampaignPanel({ products, canWrite, categoryId, categoryTree, 
     setSelectedIds([]);
     setRowDrafts({});
   }, [categoryId]);
-  const refresh = async () => Promise.all([utils.admin.promotionCampaigns.invalidate(), utils.admin.operations.invalidate(), utils.catalogue.page.invalidate()]);
+  // Campaign prices change what promotionProducts and product pages show.
+  const refresh = async () => Promise.all([utils.admin.promotionCampaigns.invalidate(), utils.admin.operations.invalidate(), utils.admin.promotionProducts.invalidate(), utils.catalogue.page.invalidate(), utils.catalogue.product.invalidate()]);
   const resetEditor = () => {
     setEditingId(null);
     setForm({ name: "", discountPercent: "", fixedPriceEur: "", startsAt: "", endsAt: "" });
@@ -2278,31 +2102,29 @@ function PromotionCampaignPanel({ products, canWrite, categoryId, categoryTree, 
   );
 }
 
-function PromotionEditor({ product, canWrite }: { product: AdminProduct; canWrite: boolean }) {
+function PromotionEditor({ product, canWrite }: { product: PromotionProduct; canWrite: boolean }) {
   const utils = trpc.useUtils();
-  const save = trpc.admin.savePromotion.useMutation({
-    onSuccess: async () => {
-      await Promise.all([
-        utils.admin.operations.invalidate(),
-        utils.admin.products.invalidate(),
-      ]);
-      toast("Промоцията е записана.");
-    },
-  });
-  const [form, setForm] = useState({
+  const [form, setForm, markSaved] = useDraft(product.id, {
     priceEur: money(product.price),
     oldPriceEur: money(product.oldPrice),
     discountLabel: product.discount ?? "",
   });
-  useEffect(
-    () =>
-      setForm({
-        priceEur: money(product.price),
-        oldPriceEur: money(product.oldPrice),
-        discountLabel: product.discount ?? "",
-      }),
-    [product]
-  );
+  const save = trpc.admin.savePromotion.useMutation({
+    onSuccess: async () => {
+      markSaved();
+      // promotionProducts feeds this editor: without it, reopening the product showed the old price.
+      await Promise.all([
+        utils.admin.operations.invalidate(),
+        utils.admin.products.invalidate(),
+        utils.admin.productList.invalidate(),
+        utils.admin.productIds.invalidate(),
+        utils.admin.promotionProducts.invalidate(),
+        utils.catalogue.page.invalidate(),
+        utils.catalogue.product.invalidate(),
+      ]);
+      toast("Промоцията е записана.");
+    },
+  });
   return (
     <section className="admin-edit-panel admin-promotion-editor">
       <div className="admin-panel-head">
@@ -2751,7 +2573,7 @@ function AdminLegacyOrders({ permissions }: AdminPageProps) {
 
 function AdminActivity({ permissions }: AdminPageProps) {
   const canReadActivity = can(permissions, "activity.read");
-  const operations = trpc.admin.operations.useQuery(undefined, { enabled: canReadActivity });
+  const operations = trpc.admin.operations.useQuery(undefined, { enabled: canReadActivity, ...heavyAdminQuery });
   if (operations.isLoading) return <LoadingState />;
   if (!operations.data) return <ErrorState />;
   return (
@@ -3014,11 +2836,13 @@ export default function Admin() {
   const staffQuery = trpc.staff.me.useQuery();
   return (
     <DashboardLayout>
+      <Suspense fallback={<LoadingState />}>
       <AdminWorkspace
         staff={staffQuery.data}
         isLoading={staffQuery.isLoading}
         error={Boolean(staffQuery.error)}
       />
+      </Suspense>
     </DashboardLayout>
   );
 }

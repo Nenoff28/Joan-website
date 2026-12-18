@@ -1,5 +1,5 @@
 import { orderShipping } from "../../drizzle/schema";
-import { hashAddress, hashParcels, verifyQuote } from "./quoteToken";
+import { hashAddress, hashParcels, ShippingQuoteError, verifyQuote } from "./quoteToken";
 import type { IntegrationConfig } from "./settings";
 import type { ParcelPlan } from "./parcelPlanner";
 import type { CourierId, DeliveryType, ShippingAddress } from "./types";
@@ -32,12 +32,12 @@ export function resolveOrderShipping(args: { shipping: OrderShippingInput | unde
     return { ...common, provider: shipping.provider ?? null, serviceId: null, deliveryType: shipping.deliveryType === "quote_pending" ? "quote_pending" : shipping.deliveryType, officeCode: shipping.officeCode ?? null, addressJson, quoteAmountEur: null, parcelsJson, status: "needs_review" };
   }
 
-  if (!shipping.quoteToken) throw new Error("Липсва потвърдена оферта за доставка.");
+  if (!shipping.quoteToken) throw new ShippingQuoteError("Липсва потвърдена оферта за доставка.");
   const quote = verifyQuote(shipping.quoteToken, args.secret, args.now);
   const sameChoice = quote.provider === shipping.provider && quote.deliveryType === shipping.deliveryType && (shipping.deliveryType === "address"
     ? Boolean(shipping.address) && quote.addressHash === hashAddress(shipping.address!)
     : Boolean(shipping.officeCode) && quote.officeCode === shipping.officeCode);
-  if (!sameChoice) throw new Error(MISMATCH);
-  if (quote.parcelsHash !== hashParcels(plan.parcels)) throw new Error("Количката е променена. Преизчислете доставката.");
+  if (!sameChoice) throw new ShippingQuoteError(MISMATCH);
+  if (quote.parcelsHash !== hashParcels(plan.parcels)) throw new ShippingQuoteError("Количката е променена. Преизчислете доставката.");
   return { ...common, provider: quote.provider, serviceId: quote.serviceId, deliveryType: quote.deliveryType, officeCode: shipping.officeCode ?? null, addressJson, quoteAmountEur: quote.amountEur, quoteDeadline: new Date(quote.exp), parcelsJson, status: "quoted" };
 }

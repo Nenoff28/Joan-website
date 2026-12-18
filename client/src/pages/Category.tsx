@@ -3,6 +3,8 @@ import { publicMediaUrl } from "@/lib/media";
 import { Breadcrumbs, CategoryIcon, JsonLd, Layout, PageMeta, ProductCard } from "@/components/Storefront";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useCatalogue, useCataloguePage } from "@/hooks/useCatalogue";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import NotFound from "./NotFound";
 import type { CatalogueCategory } from "@/hooks/useCatalogue";
 import { categoryLabelsFromTokens, categoryPathTokens } from "@/lib/categoryHierarchy";
 import { paginationItems } from "@/lib/pagination";
@@ -50,8 +52,11 @@ function CataloguePage({ showAll = false }: { showAll?: boolean }) {
     return Number.isFinite(value) && value > 0 ? Math.floor(value) : 1;
   }, [search]);
   const promotion = isPromotionFilter(search);
-  const { categories } = useCatalogue();
-  const category = categories.find((item) => item.slug === params?.slug) ?? categories[0];
+  const { categories, isDatabaseCatalogue } = useCatalogue();
+  const matchedCategory = categories.find((item) => item.slug === params?.slug);
+  // SSR already answers 404 for an unknown slug; the page must not show the first category under that status.
+  const unknownCategory = !showAll && isDatabaseCatalogue && !matchedCategory;
+  const category = matchedCategory ?? categories[0];
   const selectedPathTokens = useMemo(() => showAll ? [] : new URLSearchParams(search).get("path")?.split("~").filter(Boolean) ?? [], [search, showAll]);
   const selectedPath = useMemo(() => showAll ? [] : categoryLabelsFromTokens(category?.subcategories ?? [], selectedPathTokens), [category?.subcategories, selectedPathTokens, showAll]);
   const selectedPathLabel = selectedPath.join(" › ");
@@ -85,26 +90,30 @@ function CataloguePage({ showAll = false }: { showAll?: boolean }) {
   const lastPromotion = useRef(promotion);
   useEffect(() => { if (lastPromotion.current !== promotion) { lastPromotion.current = promotion; setPage(1); } }, [promotion]);
   useEffect(() => {
-    if (showAll || !category || selectedPath.length === 0) return;
+    if (showAll || unknownCategory || !category || selectedPath.length === 0) return;
     const canonicalPath = categoryPathTokens(selectedPath).join("~");
     if (selectedPathTokens.join("~") !== canonicalPath) setLocation(withPromotionFilter(`/category/${category.slug}`, `path=${canonicalPath}`, promotion), { replace: true });
-  }, [category, promotion, selectedPath, selectedPathTokens, setLocation, showAll]);
+  }, [category, promotion, selectedPath, selectedPathTokens, setLocation, showAll, unknownCategory]);
 
   const pageSize = 48;
+  // Typed filters reach the URL at once (no request) but the catalogue only after typing pauses.
+  // A string, not an object: a new object every render would restart the timer.
+  const [typedQuery, typedMinPrice, typedMaxPrice] = JSON.parse(useDebouncedValue(JSON.stringify([query, minPrice, maxPrice]), 300)) as [string, string, string];
+  const typedFilters = { query: typedQuery, minPrice: typedMinPrice, maxPrice: typedMaxPrice };
   const catalogueInput = useMemo(() => ({
     page,
     pageSize,
     categorySlug: showAll ? undefined : category?.slug,
     path: selectedPathTokens.length ? selectedPathTokens : undefined,
-    query: query || undefined,
+    query: typedFilters.query || undefined,
     brands: selectedBrands.length ? selectedBrands : undefined,
     availability: [inStock ? "in_stock" : null, enquiry ? "on_request" : null].filter((value): value is "in_stock" | "on_request" => Boolean(value)),
     promotion: promotion || undefined,
-    minPrice: minPrice ? Number(minPrice) : undefined,
-    maxPrice: maxPrice ? Number(maxPrice) : undefined,
+    minPrice: typedFilters.minPrice ? Number(typedFilters.minPrice) : undefined,
+    maxPrice: typedFilters.maxPrice ? Number(typedFilters.maxPrice) : undefined,
     sort: sort as "relevance" | "price-asc" | "price-desc" | "name-asc" | "name-desc",
-  }), [category?.slug, enquiry, inStock, maxPrice, minPrice, page, pageSize, promotion, query, selectedBrands, selectedPathLabel, showAll, sort]);
-  const cataloguePage = useCataloguePage(catalogueInput);
+  }), [category?.slug, enquiry, inStock, typedFilters.maxPrice, typedFilters.minPrice, page, pageSize, promotion, typedFilters.query, selectedBrands, selectedPathLabel, showAll, sort]);
+  const cataloguePage = useCataloguePage(catalogueInput, { enabled: !unknownCategory });
   const brands = cataloguePage.brands;
   const normalizedManufacturerQuery = manufacturerQuery.trim().toLocaleLowerCase("bg-BG");
   const matchingBrands = brands.filter((brand) => !normalizedManufacturerQuery || brand.toLocaleLowerCase("bg-BG").includes(normalizedManufacturerQuery));
@@ -132,9 +141,10 @@ function CataloguePage({ showAll = false }: { showAll?: boolean }) {
   const description = showAll ? (promotion ? promotionsDescription : en ? "Joan’s full catalogue — filter by manufacturer, availability, price and name." : "Пълният каталог на Жоан — филтрирайте по производител, наличност, цена и име.") : category.description;
   const listingTitle = promotion ? promotionsTitle : selectedPathLabel ? `${en ? "Products in" : "Продукти в"} ${selectedPathLabel}` : showAll ? (en ? "All available products" : "Всички налични продукти") : `${en ? "Products in" : "Продукти в"} ${category.label}`;
 
+  if (unknownCategory) return <NotFound />;
   return (
     <Layout>
-      <PageMeta title={title} description={description} canonicalUrl={typeof window === "undefined" ? undefined : `${window.location.origin}${showAll ? `${promotion ? "/products?promotion=1" : "/products"}${page > 1 ? `${promotion ? "&" : "?"}page=${page}` : ""}` : `/category/${category.slug}`}`} metaRobots="index,follow" />
+      <PageMeta title={title} description={description} canonicalUrl={typeof window === "undefined" ? undefined : `${window.location.origin}${showAll ? `${promotion ? "/products?promotion=1" : "/products"}${page > 1 ? `${promotion ? "&" : "?"}page=${page}` : ""}` : `/category/${category.slug}`}`} metaRobots={selectedPathTokens.length ? "noindex,follow" : "index,follow"} />
       <JsonLd />
       <main>
         <div className="page-frame category-shell">

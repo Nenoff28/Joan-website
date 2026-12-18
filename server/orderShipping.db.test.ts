@@ -1,6 +1,6 @@
 // DATABASE tests against joan_integrations_test with synthetic customers. Run with INTEGRATIONS_DB_TESTS=1; they write and then delete their own rows.
 import "dotenv/config";
-import { and, eq, inArray } from "drizzle-orm";
+import { asc, and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { catalogueProducts, orderRequestItems, orderRequests, orderShipping, productLogistics } from "../drizzle/schema";
 import { createOrderRequest } from "./catalogueService";
@@ -8,10 +8,11 @@ import { shippingQuoteSecret } from "./couriers/cartPlan";
 import { hashParcels, signQuote } from "./couriers/quoteToken";
 import { getDb } from "./db";
 
+import { holdIntegrationSettingsLock, productSlice } from "./dbTestIsolation";
 const enabled = process.env.INTEGRATIONS_DB_TESTS === "1" && /joan_integrations_test/.test(process.env.DATABASE_URL ?? "");
 const suite = enabled ? describe : describe.skip;
 
-const customer = { fullName: "Тест Клиент", email: "synthetic@example.test", phone: "0888000000", address: "ул. Тестова 1", city: "София", postcode: "1000" };
+const customer = { fullName: "Тест Клиент", email: "synthetic+orderShipping@example.test", phone: "0888000000", address: "ул. Тестова 1", city: "София", postcode: "1000" };
 let withData: { id: number; slug: string };
 let withoutData: { id: number; slug: string };
 const created: string[] = [];
@@ -19,12 +20,16 @@ const created: string[] = [];
 async function pickProducts() {
   const db = (await getDb())!;
   const rows = await db.select({ id: catalogueProducts.id, slug: catalogueProducts.slug, price: catalogueProducts.priceEur }).from(catalogueProducts)
-    .where(and(eq(catalogueProducts.availability, "in_stock"), eq(catalogueProducts.isActive, true), eq(catalogueProducts.isArchived, false))).limit(40);
+    .where(and(eq(catalogueProducts.availability, "in_stock"), eq(catalogueProducts.isActive, true), eq(catalogueProducts.isArchived, false))).orderBy(asc(catalogueProducts.id)).offset(productSlice.orderShipping).limit(40);
   const priced = rows.filter((row) => row.price);
   return { db, a: priced[0], b: priced[1] };
 }
 
 suite("createOrderRequest with shipping (REAL database, synthetic data)", () => {
+  // Registered first: takes the settings lock before setup and, as the first afterAll, releases it last.
+  let releaseLock: (() => Promise<void>) | undefined;
+  beforeAll(async () => { releaseLock = await holdIntegrationSettingsLock(); }, 320_000);
+  afterAll(async () => { await releaseLock?.(); });
   beforeAll(async () => {
     const { db, a, b } = await pickProducts();
     withData = a; withoutData = b;
@@ -65,11 +70,11 @@ suite("createOrderRequest with shipping (REAL database, synthetic data)", () => 
 
   it("rejects a tampered price and creates no order", async () => {
     const db = (await getDb())!;
-    const before = (await db.select({ id: orderRequests.id }).from(orderRequests)).length;
+    const before = (await db.select({ id: orderRequests.id }).from(orderRequests).where(eq(orderRequests.email, customer.email))).length;
     const [body, sig] = quote().split(".");
     const forged = `${Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, "base64url").toString()), amountEur: 0.01 })).toString("base64url")}.${sig}`;
     await expect(place([{ productSlug: withData.slug, quantity: 1 }], { quoteToken: forged, provider: "speedy", deliveryType: "office", officeCode: "2" })).rejects.toThrow("Офертата за доставка е невалидна или изтекла.");
-    expect((await db.select({ id: orderRequests.id }).from(orderRequests)).length).toBe(before);
+    expect((await db.select({ id: orderRequests.id }).from(orderRequests).where(eq(orderRequests.email, customer.email))).length).toBe(before);
   });
 
   it("rejects a changed cart (different quantity means different weight)", async () => {

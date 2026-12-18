@@ -1,4 +1,6 @@
 import { trpc } from "@/lib/trpc";
+import { useDraft } from "@/hooks/useDraft";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { CheckCircle2, CheckSquare, Clock3, FileWarning, ListChecks, Loader2, Save, Search, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -65,7 +67,8 @@ function statusClass(status: AiStatus) {
 export default function AdminAIContent() {
   const [status, setStatus] = useState<AiStatus | "">("");
   const [confidence, setConfidence] = useState<AiConfidence | "">("");
-  const [query, setQuery] = useState("");
+  const [queryInput, setQuery] = useState("");
+  const query = useDebouncedValue(queryInput);
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -74,25 +77,28 @@ export default function AdminAIContent() {
   const [availability, setAvailability] = useState<"all" | "in_stock" | "not_in_stock">("all");
   const [visibility, setVisibility] = useState<"all" | "visible" | "hidden">("all");
   const [sort, setSort] = useState<"confidence-low" | "name-asc" | "name-desc" | "stock-desc" | "stock-asc" | "updated-desc" | "updated-asc">("confidence-low");
-  const [form, setForm] = useState({
-    aiStatus: "pending" as AiStatus,
-    aiDescription: "",
-    aiFeatures: "",
-    aiSeoTitle: "",
-    aiSeoDescription: "",
-    aiKeywords: "",
-    aiSourceUrls: "",
-    aiConfidence: "" as AiConfidence | "",
-    aiError: "",
-    aiGeneratedAt: "",
-  });
   const input = useMemo(() => ({ status: status || undefined, confidence: confidence || undefined, query: query.trim() || undefined, categoryId: categoryId || undefined, availability, visibility, sort, page, pageSize: 50 }), [status, confidence, query, categoryId, availability, visibility, sort, page]);
   const contentQuery = trpc.admin.aiContent.useQuery(input);
   const categoriesQuery = trpc.admin.aiCategories.useQuery({ status: status || undefined, confidence: confidence || undefined, query: query.trim() || undefined, availability, visibility });
   const matchingIdsQuery = trpc.admin.aiProductIds.useQuery({ status: status || undefined, confidence: confidence || undefined, query: query.trim() || undefined, categoryId: categoryId || undefined, availability, visibility });
   const utils = trpc.useUtils();
+  const items = (contentQuery.data?.items ?? []) as AiItem[];
+  const selected = items.find(item => item.productId === selectedId) ?? null;
+  // Refetches (tab focus, other saves) replace this form only while it has no unsaved edits.
+  const [form, setForm, markSaved] = useDraft(selected?.productId, {
+    aiStatus: selected?.aiStatus ?? ("pending" as AiStatus),
+    aiDescription: selected?.aiDescription ?? "",
+    aiFeatures: selected?.aiFeatures ?? "",
+    aiSeoTitle: selected?.aiSeoTitle ?? "",
+    aiSeoDescription: selected?.aiSeoDescription ?? "",
+    aiKeywords: selected?.aiKeywords ?? "",
+    aiSourceUrls: selected?.aiSourceUrls.join("\n") ?? "",
+    aiConfidence: (selected?.aiConfidence ?? "") as AiConfidence | "",
+    aiError: selected?.aiError ?? "",
+    aiGeneratedAt: selected?.aiGeneratedAt ? new Date(selected.aiGeneratedAt).toISOString().slice(0, 16) : "",
+  });
   const saveMutation = trpc.admin.saveAiContent.useMutation({
-    onSuccess: async () => { toast.success("AI съдържанието е запазено."); await utils.admin.aiContent.invalidate(); await utils.admin.aiCategories.invalidate(); },
+    onSuccess: async () => { markSaved(); toast.success("AI съдържанието е запазено."); await utils.admin.aiContent.invalidate(); await utils.admin.aiCategories.invalidate(); },
     onError: error => toast.error(`Записът не бе запазен: ${error.message}`),
   });
   const reviewMutation = trpc.admin.reviewAiContent.useMutation({
@@ -111,28 +117,9 @@ export default function AdminAIContent() {
     onSuccess: async result => { setSelectedIds(new Set()); toast.success(`Върнати стари данни: ${result.restored}. Пропуснати: ${result.skipped.length}.`); await utils.admin.aiContent.invalidate(); await utils.admin.aiCategories.invalidate(); },
     onError: error => toast.error(`Възстановяването не бе изпълнено: ${error.message}`),
   });
-  const items = (contentQuery.data?.items ?? []) as AiItem[];
-  const selected = items.find(item => item.productId === selectedId) ?? null;
-
   useEffect(() => {
     if (!selected && items[0]) setSelectedId(items[0].productId);
   }, [items, selected]);
-
-  useEffect(() => {
-    if (!selected) return;
-    setForm({
-      aiStatus: selected.aiStatus,
-      aiDescription: selected.aiDescription ?? "",
-      aiFeatures: selected.aiFeatures ?? "",
-      aiSeoTitle: selected.aiSeoTitle ?? "",
-      aiSeoDescription: selected.aiSeoDescription ?? "",
-      aiKeywords: selected.aiKeywords ?? "",
-      aiSourceUrls: selected.aiSourceUrls.join("\n"),
-      aiConfidence: selected.aiConfidence ?? "",
-      aiError: selected.aiError ?? "",
-      aiGeneratedAt: selected.aiGeneratedAt ? new Date(selected.aiGeneratedAt).toISOString().slice(0, 16) : "",
-    });
-  }, [selected]);
 
   const counts = contentQuery.data?.counts ?? { pending: 0, generated: 0, reviewed: 0, published: 0, error: 0 };
   const save = (event: React.FormEvent) => {
@@ -233,7 +220,7 @@ export default function AdminAIContent() {
           <div className="admin-ai-filter-heading"><strong>Филтриране и сортиране</strong><span>Комбинирайте филтрите, после маркирайте всички съвпаднали продукти.</span></div>
           {filtersBusy && <div className="admin-ai-filter-loading" role="status" aria-live="polite"><Loader2 size={16} className="animate-spin" /> Прилагам филтрите и обновявам списъка…</div>}
           <div className="admin-ai-filters">
-            <label className="admin-search"><Search size={15} /><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="Име, марка или SKU" aria-label="Търсене в AI съдържанието" /></label>
+            <label className="admin-search"><Search size={15} /><input value={queryInput} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="Име, марка или SKU" aria-label="Търсене в AI съдържанието" /></label>
             <select value={status} onChange={event => { setStatus(event.target.value as AiStatus | ""); setPage(1); }} aria-label="Филтър по AI статус">
               <option value="">Всички AI статуси</option>
               {(Object.keys(statusLabels) as AiStatus[]).map(key => <option key={key} value={key}>{statusLabels[key]}</option>)}

@@ -16,7 +16,7 @@ describe('reversible product removal controls',()=>{
   expect(products).toContain('archiveError && <p role="alert"');
  });
  it('supports an explicit removed-items view and restore without automatic publication',()=>{
-  expect(products).toContain('showArchived ? { includeArchived: true } : undefined');
+  expect(products).toContain('includeArchived: showArchived || undefined');
   expect(products).toContain('Покажи премахнатите');
   expect(products).toContain('requestArchive(product, false)');
   expect(products).toContain('Артикулът е възстановен като непубликуван');

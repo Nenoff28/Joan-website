@@ -21,7 +21,8 @@ import {
   Trash2,
   UserRound,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useDraft } from "@/hooks/useDraft";
 import { toast } from "sonner";
 import { Link, useLocation, useRoute } from "wouter";
 import "./adminOrderDetail.css";
@@ -115,8 +116,12 @@ function RequestDetailContent() {
     { id: requestId },
     { enabled: Number.isInteger(requestId) && requestId > 0 && canRead }
   );
+  const order = detail.data as OrderDetail | undefined;
+  // A refetch on tab focus must not reset a status the operator picked but has not saved yet.
+  const [status, setStatus, markStatusSaved] = useDraft<OrderStatus>(order?.id, order?.status ?? "new");
   const update = trpc.admin.updateOrder.useMutation({
     onSuccess: async () => {
+      markStatusSaved();
       setComment("");
       await Promise.all([
         utils.admin.orderDetail.invalidate({ id: requestId }),
@@ -139,14 +144,8 @@ function RequestDetailContent() {
     },
     onError: error => toast.error(error.message || "Заявката не беше изтрита."),
   });
-  const order = detail.data as OrderDetail | undefined;
-  const [status, setStatus] = useState<OrderStatus>("new");
   const [comment, setComment] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
-
-  useEffect(() => {
-    if (order) setStatus(order.status);
-  }, [order]);
 
   if (staff.isLoading || (canRead && detail.isLoading)) {
     return (

@@ -1,7 +1,7 @@
 import { publicMediaUrl } from "@/lib/media";
 import { QuantityInput } from "@/components/QuantityInput";
 import { safeQuantity } from "@shared/cart";
-import { displayPrice } from "@/lib/price";
+import { displayPrice, sumPrices } from "@/lib/price";
 import { store } from "@/lib/storeData";
 import { courierOfficeAddress } from "@/lib/courierAddress";
 import { CourierOfficePicker } from "@/components/CourierOfficePicker";
@@ -15,7 +15,7 @@ import {
   useCatalogueProducts,
   type ManagedProduct,
 } from "@/hooks/useCatalogue";
-import { bulgarianLocations } from "@/lib/bulgarianLocations";
+import type { BulgarianLocation } from "@/lib/bulgarianLocations";
 import { trpc } from "@/lib/trpc";
 import {
   ArrowRight,
@@ -32,7 +32,8 @@ import {
   Trash2,
   Truck,
 } from "lucide-react";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { orderAttempt, quoteNeedsRefresh, runExclusive, type OrderAttempt } from "@/lib/submitGuard";
 import { Link, useSearch } from "wouter";
 import { toast } from "sonner";
 
@@ -80,7 +81,7 @@ function normalizeLocationQuery(value: string) {
   return value.trim().toLocaleLowerCase("bg-BG");
 }
 
-function locationLabel(location: (typeof bulgarianLocations)[number]) {
+function locationLabel(location: BulgarianLocation) {
   return `${location.type} ${location.name}`;
 }
 
@@ -165,6 +166,13 @@ export default function Checkout() {
   const [courierChoice, setCourierChoice] = useState<{ office: CourierOffice; priceEur: number | null } | null>(null);
   // Server-confirmed Speedy price for the current cart and choice; the order carries its signed token, never the number.
   const [speedySelection, setSpeedySelection] = useState<ShippingSelection | null>(null);
+  // ~5 300 places (~50 KB gzip) load only here, after hydration: SSR and the first client render both start empty.
+  const [locations, setLocations] = useState<BulgarianLocation[]>([]);
+  useEffect(() => {
+    let active = true;
+    void import("@/lib/bulgarianLocations").then(module => { if (active) setLocations(module.bulgarianLocations); });
+    return () => { active = false; };
+  }, []);
   const speedyAvailable = trpc.shipping.available.useQuery(undefined, { staleTime: 5 * 60_000, retry: false }).data?.speedy === true;
   const [regionQuery, setRegionQuery] = useState("");
   const [cityQuery, setCityQuery] = useState("");
@@ -176,19 +184,12 @@ export default function Checkout() {
   const [invoiceCitySuggestionsOpen, setInvoiceCitySuggestionsOpen] = useState(false);
   const [requestNumbers, setRequestNumbers] = useState<string[]>([]);
   const [submittedItems, setSubmittedItems] = useState<CheckoutConfirmationItem[]>([]);
-  const createOrderRequest = trpc.catalogue.createOrderRequest.useMutation({
-    onError: () =>
-      toast(
-        language === "bg"
-          ? "Заявката не можа да бъде записана. Опитайте отново."
-          : "The request could not be saved. Please try again."
-      ),
-  });
-  const productsTotal = checkoutRows.reduce(
-    (sum, row) =>
-      sum + (Number(row.product.price?.replace("€", "")) || 0) * row.quantity,
-    0
-  );
+  // Errors are reported once, by submit(); a hook-level toast here showed every failure twice.
+  const createOrderRequest = trpc.catalogue.createOrderRequest.useMutation();
+  const utils = trpc.useUtils();
+  const submitLock = useRef(false);
+  const lastAttempt = useRef<OrderAttempt | null>(null);
+  const productsTotal = sumPrices(checkoutRows.map(row => ({ price: row.product.price, quantity: row.quantity })));
   const quoteItems = useMemo(() => checkoutRows.map(row => ({ productSlug: row.product.slug, quantity: row.quantity })), [checkoutRows]);
   const confirmedShipping = !pickup && speedySelection && !speedySelection.pending && speedySelection.token && speedySelection.priceEur !== undefined ? speedySelection.priceEur : null;
   const shippingAddedToTotal = confirmedShipping !== null && speedySelection?.shippingInTotal === true;
@@ -197,13 +198,13 @@ export default function Checkout() {
   const speedyPending = (speedyOfficeChosen || (deliveryMethod === "address" && speedyAvailable)) && speedySelection?.pending === true;
   const regions = useMemo(
     () =>
-      Array.from(new Set(bulgarianLocations.map(location => location.region))),
-    []
+      Array.from(new Set(locations.map(location => location.region))),
+    [locations]
   );
   const locationOptions = useMemo(
     () =>
-      bulgarianLocations.filter(location => location.region === values.region),
-    [values.region]
+      locations.filter(location => location.region === values.region),
+    [locations, values.region]
   );
   const filteredRegions = useMemo(() => {
     const query = normalizeLocationQuery(regionQuery);
@@ -229,10 +230,10 @@ export default function Checkout() {
   }, [cityQuery, locationOptions]);
   const invoiceLocationOptions = useMemo(
     () =>
-      bulgarianLocations.filter(
+      locations.filter(
         location => location.region === values.invoiceRegion
       ),
-    [values.invoiceRegion]
+    [locations, values.invoiceRegion]
   );
   const filteredInvoiceLocations = useMemo(() => {
     const query = normalizeLocationQuery(invoiceCityQuery);
@@ -474,12 +475,27 @@ export default function Checkout() {
     }
     return undefined;
   }
-  async function submit(event: FormEvent) {
+  /** Re-asks the courier only through the mounted quote, which exists only for a complete delivery choice. */
+  function refreshDeliveryQuote(reason: string) {
+    void utils.shipping.quote.invalidate();
+    const message = language === "bg"
+      ? `${reason} Цената на доставката се обновява — проверете я и изпратете заявката отново.`
+      : `${reason} The delivery price is being refreshed — check it and send the request again.`;
+    setSubmitError(message);
+    toast(message);
+  }
+  function submit(event: FormEvent) {
     event.preventDefault();
+    void runExclusive(submitLock, sendOrder);
+  }
+  async function sendOrder() {
     if (!validate()) return;
     setSubmitError(null);
-    try {
-      const result = await createOrderRequest.mutateAsync({
+    if (!pickup && speedySelection?.token && quoteNeedsRefresh(speedySelection.quotedAt)) {
+      refreshDeliveryQuote(language === "bg" ? "Офертата за доставка изтича." : "The delivery quote is about to expire.");
+      return;
+    }
+    const order = {
         items: checkoutRows.map(row => ({
           productSlug: row.product.slug,
           quantity: row.quantity,
@@ -505,13 +521,23 @@ export default function Checkout() {
         invoiceAddress: values.invoiceRequested ? values.invoiceAddress.trim() : null,
         invoiceAddressAdditional: values.invoiceRequested ? values.invoiceAddressAdditional.trim() || null : null,
         invoiceAdditionalInfo: values.invoiceRequested ? values.invoiceAdditionalInfo.trim() || null : null,
-      });
+    };
+    // A retry of the same order (lost response, double submit) reuses the key; any change makes a new order.
+    lastAttempt.current = orderAttempt(lastAttempt.current, JSON.stringify(order));
+    try {
+      const result = await createOrderRequest.mutateAsync({ ...order, idempotencyKey: lastAttempt.current.key });
+      lastAttempt.current = null;
       setSubmittedItems(checkoutRows.map(row => ({ name: row.product.name, sku: row.product.sku?.trim() || null, quantity: row.quantity })));
       setRequestNumbers([result.requestNumber]);
       clearCart();
       // The form is long; without this the confirmation renders above the visitor's scroll position.
       window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch {
+    } catch (error) {
+      // CONFLICT: the signed delivery quote expired or no longer fits the cart; the server's reason is shown as is.
+      if ((error as { data?: { code?: string } } | null)?.data?.code === "CONFLICT") {
+        refreshDeliveryQuote((error as Error).message);
+        return;
+      }
       const message = language === "bg"
         ? "Заявката не можа да бъде записана. Проверете данните и опитайте отново."
         : "The request could not be saved. Check the details and try again.";

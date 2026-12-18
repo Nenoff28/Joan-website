@@ -71,13 +71,13 @@ describe("granular administrator UI permission contract", () => {
       /enabled:\s*canReadCategories\s*\|\|\s*canWriteProducts/
     );
     expect(adminPage).toContain(
-      "trpc.admin.products.useQuery(showArchived ? { includeArchived: true } : undefined, { enabled: canReadProducts && catalogueReady })"
+      "{ enabled: canReadProducts && catalogueReady, ...heavyAdminQuery, placeholderData: keepPreviousData }"
     );
     expect(adminPage).toContain(
-      "trpc.admin.operations.useQuery(undefined, { enabled: canReadInventory })"
+      "trpc.admin.operations.useQuery(undefined, { enabled: canReadInventory, ...heavyAdminQuery })"
     );
     expect(adminPage).toContain(
-      "trpc.admin.operations.useQuery(undefined, { enabled: canReadPromotions })"
+      "trpc.admin.operations.useQuery(undefined, { enabled: canReadPromotions, ...heavyAdminQuery })"
     );
     expect(adminPage).toContain(
       "trpc.admin.orders.useQuery(undefined, { enabled: canReadOrders })"
@@ -89,7 +89,7 @@ describe("granular administrator UI permission contract", () => {
       "trpc.admin.brochures.useQuery(undefined, { enabled: canReadBrochures })"
     );
     expect(adminPage).toContain(
-      "trpc.admin.operations.useQuery(undefined, { enabled: canReadActivity })"
+      "trpc.admin.operations.useQuery(undefined, { enabled: canReadActivity, ...heavyAdminQuery })"
     );
   });
 

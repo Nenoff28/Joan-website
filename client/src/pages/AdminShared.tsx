@@ -81,3 +81,8 @@ export const formatDate = (value: Date | string) =>
     dateStyle: "medium",
     timeStyle: "short",
   });
+/** For queries that rebuild the whole catalogue on the server (seconds): our own saves invalidate them, so tab focus does not need to. */
+export const heavyAdminQuery = { staleTime: 5 * 60_000, refetchOnWindowFocus: false } as const;
+
+export const euro = (value: number) =>
+  new Intl.NumberFormat("bg-BG", { style: "currency", currency: "EUR" }).format(value);

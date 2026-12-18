@@ -4,6 +4,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { categories as seedCategories, products as seedProducts } from "../client/src/lib/storeData";
 import { adminActivities, catalogueBrochures, catalogueCategories, catalogueCategoryEnglish, catalogueManufacturers, catalogueProductAiContent, catalogueProductCategoryLinks, catalogueProductEnglish, catalogueProducts, contactEnquiries, contactEnquiryHistory, legacyCustomerOrderLines, orderRequestItems, orderRequests, orderShipping, orderStatusHistory, promotionCampaignProducts, promotionCampaigns, users } from "../drizzle/schema";
 import { isDuplicateDatabaseError, requireDb } from "./dbAccess";
+import { productQualityIssues } from "@shared/productQuality";
+import { filterAdminRows, inBatches, operationsOverview, sortAdminRows, type AdminAvailability, type AdminListRow, type AdminProductSort, type AdminPublicationFilter } from "@shared/adminProductList";
 import { loadPlanLines, shippingQuoteSecret } from "./couriers/cartPlan";
 import { resolveOrderShipping, type OrderShippingInput } from "./couriers/orderShipping";
 import { planParcels } from "./couriers/parcelPlanner";
@@ -930,27 +932,105 @@ export function getAdminProducts(options?: { includeArchived?: boolean }) {
 async function getAdminProductsUncached(options?: { includeArchived?: boolean }) {
   await ensureCatalogueSeeded();
   const db = await requireDb();
-  const [rows, taxonomyRows] = await Promise.all([
-    db.select({ product: catalogueProducts, category: catalogueCategories }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).where(options?.includeArchived ? undefined : and(eq(catalogueProducts.isArchived, false), eq(catalogueCategories.isArchived, false))).orderBy(desc(catalogueProducts.updatedAt)),
-    db.select({ id: catalogueCategories.id, legacyCategoryId: catalogueCategories.legacyCategoryId, legacyParentCategoryId: catalogueCategories.legacyParentCategoryId, parentId: catalogueCategories.parentId, name: catalogueCategories.name, sortOrder: catalogueCategories.sortOrder, isActive: catalogueCategories.isActive, isArchived: catalogueCategories.isArchived }).from(catalogueCategories).where(and(eq(catalogueCategories.isArchived, false), or(isNotNull(catalogueCategories.legacyCategoryId), isNotNull(catalogueCategories.parentId)))),
-  ]);
+  const rows = await db.select({ product: catalogueProducts, category: catalogueCategories }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).where(options?.includeArchived ? undefined : and(eq(catalogueProducts.isArchived, false), eq(catalogueCategories.isArchived, false))).orderBy(desc(catalogueProducts.updatedAt));
+  return toAdminProducts(db, rows);
+}
+
+type AdminProductRow = { product: typeof catalogueProducts.$inferSelect; category: typeof catalogueCategories.$inferSelect };
+/** The category path the admin shows for each product: its stored links, cleaned to one canonical branch of the taxonomy. */
+async function productCategoryPaths(db: Awaited<ReturnType<typeof requireDb>>, products: Array<{ id: number; categoryId: number; categorySlug: string }>) {
+  const taxonomyRows = await db.select({ id: catalogueCategories.id, legacyCategoryId: catalogueCategories.legacyCategoryId, legacyParentCategoryId: catalogueCategories.legacyParentCategoryId, parentId: catalogueCategories.parentId, name: catalogueCategories.name, sortOrder: catalogueCategories.sortOrder, isActive: catalogueCategories.isActive, isArchived: catalogueCategories.isArchived }).from(catalogueCategories).where(and(eq(catalogueCategories.isArchived, false), or(isNotNull(catalogueCategories.legacyCategoryId), isNotNull(catalogueCategories.parentId))));
   const linksByProduct = new Map<number, Array<{ categoryId: number; position: number | null }>>();
-  if (rows.length) {
-    const links = await db.select({ productId: catalogueProductCategoryLinks.productId, categoryId: catalogueProductCategoryLinks.categoryId, position: catalogueProductCategoryLinks.position }).from(catalogueProductCategoryLinks).where(inArray(catalogueProductCategoryLinks.productId, rows.map(({ product }) => product.id)));
+  if (products.length) {
+    const links = await db.select({ productId: catalogueProductCategoryLinks.productId, categoryId: catalogueProductCategoryLinks.categoryId, position: catalogueProductCategoryLinks.position }).from(catalogueProductCategoryLinks).where(inArray(catalogueProductCategoryLinks.productId, products.map((product) => product.id)));
     for (const link of links) linksByProduct.set(link.productId, [...(linksByProduct.get(link.productId) ?? []), { categoryId: link.categoryId, position: link.position }]);
   }
   const taxonomy = taxonomyRows as ProductCategoryTreeRow[];
+  return new Map(products.map((product) => [product.id, canonicalSelectedSubcategoryPath(taxonomy, categoryRootsByPublicSlug[product.categorySlug] ?? [], linksByProduct.get(product.id) ?? [], product.categoryId)]));
+}
+
+async function toAdminProducts(db: Awaited<ReturnType<typeof requireDb>>, rows: AdminProductRow[]) {
+  const paths = await productCategoryPaths(db, rows.map((row) => ({ id: row.product.id, categoryId: row.category.id, categorySlug: row.category.slug })));
   return rows.map((row) => {
-    const path = canonicalSelectedSubcategoryPath(taxonomy, categoryRootsByPublicSlug[row.category.slug] ?? [], linksByProduct.get(row.product.id) ?? [], row.category.id);
+    const path = paths.get(row.product.id) ?? [];
     return { ...publicProduct(row.product, row.category), isArchived: row.product.isArchived, seoTitle: row.product.legacyMetaTitleBg ?? "", seoDescription: row.product.legacyMetaDescriptionBg ?? "", seoKeywords: row.product.legacySeoKeywordBg ?? "", seoRobots: row.product.legacyMetaRobots === "noindex,follow" ? "noindex,follow" as const : "index,follow" as const, categoryId: row.product.categoryId, subcategoryIds: path.map((item) => item.id), subcategoryPath: categoryPathNodes(path), categoryName: row.category.name, createdAt: row.product.createdAt, updatedAt: row.product.updatedAt };
   });
 }
 
-/** Returns promotion-ready products, optionally restricted to a category branch. */
+export type AdminProductListInput = { includeArchived?: boolean; search?: string; brand?: string; categoryId?: number; availability?: AdminAvailability | "all"; publication?: AdminPublicationFilter; qualityOnly?: boolean };
+
+/** One light row per product (no descriptions, no category paths): enough to filter, sort and count 25 000+ products in memory. */
+async function adminListRows(db: Awaited<ReturnType<typeof requireDb>>, input: AdminProductListInput): Promise<AdminListRow[]> {
+  const rows = await db.select({ id: catalogueProducts.id, name: catalogueProducts.name, brand: catalogueProducts.brand, sku: catalogueProducts.sku, priceEur: catalogueProducts.priceEur, oldPriceEur: catalogueProducts.oldPriceEur, discountLabel: catalogueProducts.discountLabel, featuresJson: catalogueProducts.featuresJson, availability: catalogueProducts.availability, stockQuantity: catalogueProducts.stockQuantity, isActive: catalogueProducts.isActive, isArchived: catalogueProducts.isArchived, updatedAt: catalogueProducts.updatedAt, categoryName: catalogueCategories.name })
+    .from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id))
+    .where(input.includeArchived ? undefined : and(eq(catalogueProducts.isArchived, false), eq(catalogueCategories.isArchived, false)));
+  return rows.map((row) => ({
+    id: row.id, name: row.name, brand: row.brand, sku: row.sku, availability: row.availability, stockQuantity: row.stockQuantity, isActive: row.isActive, isArchived: row.isArchived, categoryName: row.categoryName, updatedAt: row.updatedAt.getTime(),
+    priceCents: row.priceEur === null ? null : Math.round(Number(row.priceEur) * 100),
+    hasDiscount: Boolean(row.discountLabel || row.oldPriceEur !== null),
+    // Same values publicProduct shows (admin prices carry no campaign), so the count matches the dashboard.
+    needsReview: row.isActive && !row.isArchived && productQualityIssues({ sku: row.sku, price: row.priceEur, features: alignInternalCodeFeatures(publicProductFeatures(row.featuresJson), row.sku) }).length > 0,
+  }));
+}
+
+/** Products in a category branch, by the rule the full admin list used: the direct category, or the category in the product's canonical path. */
+async function categoryProductIds(db: Awaited<ReturnType<typeof requireDb>>, categoryId: number) {
+  const [direct, linked] = await Promise.all([
+    db.select({ id: catalogueProducts.id }).from(catalogueProducts).where(eq(catalogueProducts.categoryId, categoryId)),
+    db.select({ id: catalogueProducts.id, categoryId: catalogueProducts.categoryId, categorySlug: catalogueCategories.slug }).from(catalogueProductCategoryLinks)
+      .innerJoin(catalogueProducts, eq(catalogueProductCategoryLinks.productId, catalogueProducts.id)).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id))
+      .where(eq(catalogueProductCategoryLinks.categoryId, categoryId)),
+  ]);
+  // A stray link outside the product's canonical branch does not count, exactly as in the product editor.
+  const paths = await productCategoryPaths(db, linked);
+  return new Set([...direct.map((row) => row.id), ...linked.filter((row) => paths.get(row.id)?.some((item) => item.id === categoryId)).map((row) => row.id)]);
+}
+
+async function filteredAdminRows(input: AdminProductListInput) {
+  await ensureCatalogueSeeded();
+  const db = await requireDb();
+  const [rows, inCategory] = await Promise.all([adminListRows(db, input), input.categoryId ? categoryProductIds(db, input.categoryId) : undefined]);
+  return { db, rows, matching: filterAdminRows(rows, { ...input, categoryProductIds: inCategory }) };
+}
+
+/** One page of the admin product list, with the counts and brand options the toolbar shows. */
+export async function getAdminProductPage(input: AdminProductListInput & { sort?: AdminProductSort; page: number; pageSize: number }) {
+  const { db, rows, matching } = await filteredAdminRows(input);
+  const totalPages = Math.max(1, Math.ceil(matching.length / input.pageSize));
+  const page = Math.min(input.page, totalPages);
+  const pageIds = sortAdminRows(matching, input.sort ?? "updated-desc").slice((page - 1) * input.pageSize, page * input.pageSize).map((row) => row.id);
+  const fullRows = pageIds.length ? await db.select({ product: catalogueProducts, category: catalogueCategories }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).where(inArray(catalogueProducts.id, pageIds)) : [];
+  const byId = new Map((await toAdminProducts(db, fullRows)).map((product) => [product.id, product]));
+  return {
+    products: pageIds.flatMap((id) => byId.get(id) ?? []),
+    total: matching.length,
+    page,
+    pageSize: input.pageSize,
+    brands: Array.from(new Set(rows.map((row) => row.brand?.trim()).filter((brand): brand is string => Boolean(brand)))).sort((a, b) => a.localeCompare(b, "bg")),
+    hiddenCount: rows.filter((row) => !row.isActive && !row.isArchived).length,
+    reviewCount: rows.filter((row) => row.needsReview).length,
+  };
+}
+
+/** Ids of every product matching the filters, for "select all" across pages and bulk publish/hide. */
+export async function getAdminProductIds(input: AdminProductListInput) {
+  return (await filteredAdminRows(input)).matching.map((row) => row.id);
+}
+
+/** Active, priced products for the promotion pickers: only the fields they show, without descriptions or category paths. */
 export async function getAdminPromotionProducts(categoryId?: number) {
-  const products = await getAdminProducts();
-  if (!categoryId) return products;
-  return products.filter((product) => product.categoryId === categoryId || product.subcategoryIds.includes(categoryId));
+  await ensureCatalogueSeeded();
+  const db = await requireDb();
+  const filters = [eq(catalogueProducts.isArchived, false), eq(catalogueCategories.isArchived, false), eq(catalogueProducts.isActive, true), isNotNull(catalogueProducts.priceEur)];
+  if (categoryId) {
+    const inCategory = Array.from(await categoryProductIds(db, categoryId));
+    if (!inCategory.length) return [];
+    filters.push(inArray(catalogueProducts.id, inCategory));
+  }
+  const rows = await db.select({ id: catalogueProducts.id, name: catalogueProducts.name, sku: catalogueProducts.sku, imageUrl: catalogueProducts.imageUrl, priceEur: catalogueProducts.priceEur, oldPriceEur: catalogueProducts.oldPriceEur, discountLabel: catalogueProducts.discountLabel, availability: catalogueProducts.availability, isActive: catalogueProducts.isActive })
+    .from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).where(and(...filters)).orderBy(desc(catalogueProducts.updatedAt), desc(catalogueProducts.id));
+  // Same values publicProduct gives the admin (no campaign price), so the editor shows what the products list shows.
+  return rows.map((row) => ({ id: row.id, name: row.name, sku: row.sku ?? undefined, image: row.imageUrl, price: formatPrice(row.priceEur), oldPrice: formatPrice(row.oldPriceEur), discount: row.discountLabel ?? undefined, isActive: row.isActive, availability: availabilityLabels[row.availability], availabilityCode: row.availability }));
 }
 
 export async function getAdminOrders() {
@@ -1035,23 +1115,25 @@ export async function getAdminOperations(permissions?: readonly string[]) {
   const allowed = (key: string) => !permissions || permissions.includes(key);
   await ensureCatalogueSeeded();
   const db = await requireDb();
-  const [products, orders, activityRows] = await Promise.all([
-    allowed("dashboard.read") || allowed("products.read") || allowed("inventory.read") || allowed("promotions.read") ? getAdminProducts() : Promise.resolve([]),
+  // Counts come from one light row per product; full objects only for the few products the queues show.
+  const [listRows, orders, activityRows] = await Promise.all([
+    allowed("dashboard.read") || allowed("products.read") || allowed("inventory.read") || allowed("promotions.read") ? adminListRows(db, {}) : Promise.resolve([]),
     allowed("dashboard.read") || allowed("orders.read") ? getAdminOrders() : Promise.resolve([]),
     allowed("activity.read") ? db.select({ activity: adminActivities, adminName: users.name, adminEmail: users.email }).from(adminActivities).innerJoin(users, eq(adminActivities.adminUserId, users.id)).orderBy(desc(adminActivities.createdAt)).limit(24) : Promise.resolve([]),
   ]);
-  const activeProducts = products.filter((product) => product.isActive);
-  const promotions = activeProducts.filter((product) => Boolean(product.discount || product.oldPrice));
-  const inventoryQueue = activeProducts.filter((product) => product.availabilityCode !== "out_of_stock" && (product.stockQuantity ?? 0) <= 2).slice(0, 12);
-  const qualityQueue = activeProducts.map((product) => {
-    const issues = [!product.sku ? "Липсва код" : null, !product.price ? "Липсва цена" : null, product.features.length === 0 ? "Липсват характеристики" : null].filter((item): item is string => Boolean(item));
-    return { ...product, issues };
-  }).filter((product) => product.issues.length > 0).slice(0, 12);
+  const overview = operationsOverview(listRows);
+  const shownIds = Array.from(new Set([...overview.qualityIds, ...overview.inventoryIds, ...overview.promotionIds]));
+  const shownRows = shownIds.length ? await db.select({ product: catalogueProducts, category: catalogueCategories }).from(catalogueProducts).innerJoin(catalogueCategories, eq(catalogueProducts.categoryId, catalogueCategories.id)).where(inArray(catalogueProducts.id, shownIds)) : [];
+  const shown = new Map((await toAdminProducts(db, shownRows)).map((product) => [product.id, product]));
+  const pick = (ids: number[]) => ids.flatMap((id) => shown.get(id) ?? []);
+  const promotions = pick(overview.promotionIds);
+  const inventoryQueue = pick(overview.inventoryIds);
+  const qualityQueue = pick(overview.qualityIds).map((product) => ({ ...product, issues: productQualityIssues(product) }));
   const orderCounts: Record<OrderRequestStatus, number> = { new: 0, contacted: 0, confirmed: 0, closed: 0, cancelled: 0 };
   orders.forEach((order) => { orderCounts[order.status] += 1; });
   return {
-    metrics: { activeProducts: activeProducts.length, promotions: promotions.length, stockAttention: inventoryQueue.length, catalogueIssues: qualityQueue.length, openRequests: orderCounts.new + orderCounts.contacted + orderCounts.confirmed },
-    promotions: allowed("promotions.read") || allowed("products.read") ? promotions.slice(0, 24) : [],
+    metrics: { ...overview.metrics, openRequests: orderCounts.new + orderCounts.contacted + orderCounts.confirmed },
+    promotions: allowed("promotions.read") || allowed("products.read") ? promotions : [],
     inventoryQueue: allowed("inventory.read") || allowed("products.read") ? inventoryQueue : [],
     qualityQueue: allowed("products.read") ? qualityQueue : [],
     orderCounts,
@@ -1229,12 +1311,16 @@ export async function setAdminProductsActive(ids: number[], isActive: boolean, a
   if (!uniqueIds.length) throw new Error("Изберете поне един артикул.");
   const db = await requireDb();
   const result = await db.transaction(async tx => {
-    const products = await tx.select({ id: catalogueProducts.id, name: catalogueProducts.name, sku: catalogueProducts.sku, slug: catalogueProducts.slug, isActive: catalogueProducts.isActive, isArchived: catalogueProducts.isArchived }).from(catalogueProducts).where(inArray(catalogueProducts.id, uniqueIds)).for("update");
+    // Up to 50 000 ids: every statement carries at most 1 000, still inside the one transaction, so it stays all-or-nothing.
+    const products = [];
+    for (const batch of inBatches(uniqueIds)) products.push(...await tx.select({ id: catalogueProducts.id, name: catalogueProducts.name, sku: catalogueProducts.sku, slug: catalogueProducts.slug, isActive: catalogueProducts.isActive, isArchived: catalogueProducts.isArchived }).from(catalogueProducts).where(inArray(catalogueProducts.id, batch)).for("update"));
     if (products.length !== uniqueIds.length) throw new Error("Един или повече избрани артикули не са намерени.");
     const editable = products.filter(product => !product.isArchived && product.isActive !== isActive);
     if (editable.length) {
-      await tx.update(catalogueProducts).set({ isActive }).where(inArray(catalogueProducts.id, editable.map(product => product.id)));
-      await tx.insert(adminActivities).values(editable.map(product => ({ adminUserId: actorId, action: isActive ? "product.published" : "product.unpublished", entityType: "product", entityId: product.id, metadataJson: JSON.stringify({ name: product.name, slug: product.slug, sku: product.sku ?? null }) })));
+      for (const batch of inBatches(editable)) {
+        await tx.update(catalogueProducts).set({ isActive }).where(inArray(catalogueProducts.id, batch.map(product => product.id)));
+        await tx.insert(adminActivities).values(batch.map(product => ({ adminUserId: actorId, action: isActive ? "product.published" : "product.unpublished", entityType: "product", entityId: product.id, metadataJson: JSON.stringify({ name: product.name, slug: product.slug, sku: product.sku ?? null }) })));
+      }
     }
     return { requested: uniqueIds.length, updated: editable.length, skippedArchived: products.filter(product => product.isArchived).length, isActive };
   });
@@ -1587,6 +1673,8 @@ export type OrderRequestInput = {
   invoiceAdditionalInfo?: string | null;
   /** The customer's delivery choice. Prices are never read from here: only the signed quote token counts. */
   shipping?: OrderShippingInput;
+  /** Same key = same order: a repeated or concurrent submit returns the order already created. */
+  idempotencyKey?: string;
 };
 
 /** Crockford base32: no I, L, O, U, so numbers read aloud on the phone are not misheard. */
@@ -1610,6 +1698,10 @@ async function withUniqueReference<T>(prefix: "J" | "C", insert: (reference: str
   }
 }
 
+export class OrderReplayMismatchError extends Error {
+  constructor() { super("Заявката не може да бъде повторена. Презаредете страницата и опитайте отново."); }
+}
+
 export async function createOrderRequest(input: OrderRequestInput) {
   await ensureCatalogueSeeded();
   const db = await requireDb();
@@ -1617,6 +1709,16 @@ export async function createOrderRequest(input: OrderRequestInput) {
   if (!requestedItems.length) throw new Error("At least one product is required");
   const shippingSettings = input.shipping ? await readProviderSettings(input.shipping.provider ?? "speedy") : null;
   return withUniqueReference("J", (requestNumber) => db.transaction(async (tx) => {
+    // A concurrent twin hits the unique key, withUniqueReference retries, and this lookup then returns the committed order.
+    if (input.idempotencyKey) {
+      const [existing] = await tx.select({ id: orderRequests.id, requestNumber: orderRequests.requestNumber, email: orderRequests.email }).from(orderRequests).where(eq(orderRequests.idempotencyKey, input.idempotencyKey)).limit(1);
+      if (existing) {
+        // A replay is the same customer retrying; a key reused with another email must not reveal that order.
+        if (existing.email.trim().toLowerCase() !== input.email.trim().toLowerCase()) throw new OrderReplayMismatchError();
+        const [items] = await tx.select({ total: count() }).from(orderRequestItems).where(eq(orderRequestItems.orderRequestId, existing.id));
+        return { requestNumber: existing.requestNumber, itemCount: items?.total ?? 1 };
+      }
+    }
     const products = await tx.select().from(catalogueProducts).where(and(inArray(catalogueProducts.slug, requestedItems.map((item) => item.productSlug)), eq(catalogueProducts.isActive, true), ne(catalogueProducts.availability, "out_of_stock")));
     const productBySlug = new Map(products.map((product) => [product.slug, product]));
     // Charge what the storefront shows: apply the same active campaign price as publicProduct().
@@ -1636,7 +1738,7 @@ export async function createOrderRequest(input: OrderRequestInput) {
       : null;
     const orderTotal = total !== null && shippingValues?.quoteAmountEur && shippingSettings?.config.shippingInTotal ? total + shippingValues.quoteAmountEur : total;
     const [header] = await tx.insert(orderRequests).values({
-      requestNumber, productId: first.product.id, productName: resolvedItems.length > 1 ? `${first.product.name} + още ${resolvedItems.length - 1}` : first.product.name, productSku: first.product.sku, productImageUrl: first.product.imageUrl, quantity: totalQuantity, priceEur: resolvedItems.length === 1 ? asDecimal(first.price) : null, totalEur: asDecimal(orderTotal), fullName: input.fullName, email: input.email, phone: input.phone, address: input.address, region: input.region ?? null, city: input.city, postcode: input.postcode, invoiceRequested: input.invoiceRequested ?? false, invoiceCompanyName: input.invoiceRequested ? input.invoiceCompanyName?.trim() || null : null, invoiceEik: input.invoiceRequested ? input.invoiceEik?.trim() || null : null, invoiceVatNumber: input.invoiceRequested ? input.invoiceVatNumber?.trim() || null : null, invoiceMol: input.invoiceRequested ? input.invoiceMol?.trim() || null : null, invoiceRegion: input.invoiceRequested ? input.invoiceRegion?.trim() || null : null, invoiceCity: input.invoiceRequested ? input.invoiceCity?.trim() || null : null, invoicePostcode: input.invoiceRequested ? input.invoicePostcode?.trim() || null : null, invoiceAddress: input.invoiceRequested ? input.invoiceAddress?.trim() || null : null, invoiceAddressAdditional: input.invoiceRequested ? input.invoiceAddressAdditional?.trim() || null : null, invoiceAdditionalInfo: input.invoiceRequested ? input.invoiceAdditionalInfo?.trim() || null : null, status: "new", adminNote: null,
+      requestNumber, idempotencyKey: input.idempotencyKey ?? null, productId: first.product.id, productName: resolvedItems.length > 1 ? `${first.product.name} + още ${resolvedItems.length - 1}` : first.product.name, productSku: first.product.sku, productImageUrl: first.product.imageUrl, quantity: totalQuantity, priceEur: resolvedItems.length === 1 ? asDecimal(first.price) : null, totalEur: asDecimal(orderTotal), fullName: input.fullName, email: input.email, phone: input.phone, address: input.address, region: input.region ?? null, city: input.city, postcode: input.postcode, invoiceRequested: input.invoiceRequested ?? false, invoiceCompanyName: input.invoiceRequested ? input.invoiceCompanyName?.trim() || null : null, invoiceEik: input.invoiceRequested ? input.invoiceEik?.trim() || null : null, invoiceVatNumber: input.invoiceRequested ? input.invoiceVatNumber?.trim() || null : null, invoiceMol: input.invoiceRequested ? input.invoiceMol?.trim() || null : null, invoiceRegion: input.invoiceRequested ? input.invoiceRegion?.trim() || null : null, invoiceCity: input.invoiceRequested ? input.invoiceCity?.trim() || null : null, invoicePostcode: input.invoiceRequested ? input.invoicePostcode?.trim() || null : null, invoiceAddress: input.invoiceRequested ? input.invoiceAddress?.trim() || null : null, invoiceAddressAdditional: input.invoiceRequested ? input.invoiceAddressAdditional?.trim() || null : null, invoiceAdditionalInfo: input.invoiceRequested ? input.invoiceAdditionalInfo?.trim() || null : null, status: "new", adminNote: null,
     });
     const orderRequestId = Number(header.insertId);
     await tx.insert(orderRequestItems).values(resolvedItems.map((item) => ({ orderRequestId, productId: item.product.id, productName: item.product.name, productSku: item.product.sku, productImageUrl: item.product.imageUrl, quantity: item.quantity, priceEur: asDecimal(item.price), totalEur: asDecimal(item.total) })));

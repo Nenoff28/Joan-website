@@ -117,8 +117,9 @@ describe("admin product entry workflow", () => {
 
   it("can isolate hidden products for bulk publication", () => {
     expect(adminSource).toContain('publicationFilter');
-    expect(adminSource).toContain('<option value="hidden">Само скрити ({hiddenProductCount.toLocaleString("bg-BG")})</option>');
-    expect(adminSource).toContain('(publicationFilter === "hidden" && !product.isActive && !product.isArchived)');
+    expect(adminSource).toContain('<option value="hidden">Само скрити ({(listData?.hiddenCount ?? 0).toLocaleString("bg-BG")})</option>');
+    // The filter itself now runs on the server: behaviour covered in adminProductList.test.ts.
+    expect(readFileSync(resolve(process.cwd(), "shared/adminProductList.ts"), "utf8")).toContain('(publication === "hidden" && !row.isActive && !row.isArchived)');
     expect(adminSource).toContain('setBulkVisibilityTarget(true)');
   });
 

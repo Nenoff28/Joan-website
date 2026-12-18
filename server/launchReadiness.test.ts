@@ -30,7 +30,7 @@ describe("launch readiness SEO and privacy regressions", () => {
 
   it("loads optional analytics only after an explicit consent choice", () => {
     expect(html).not.toContain("VITE_ANALYTICS_ENDPOINT");
-    expect(consent).toContain("localStorage.getItem(CONSENT_KEY)");
+    expect(consent).toContain("readStorage(CONSENT_KEY)");
     expect(consent).toContain('choose("accepted")');
     expect(consent).toContain('choose("rejected")');
     expect(consent).toContain("loadAnalytics()");

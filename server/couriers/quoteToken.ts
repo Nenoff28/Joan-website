@@ -15,6 +15,9 @@ export type QuotePayload = {
 };
 
 export const QUOTE_TTL_MS = 15 * 60_000;
+
+/** The customer's delivery quote no longer fits the order (expired, other choice, cart changed): checkout must fetch a fresh one. */
+export class ShippingQuoteError extends Error {}
 const INVALID = "Офертата за доставка е невалидна или изтекла.";
 
 export function hashParcels(parcels: Parcel[]): string {
@@ -35,12 +38,12 @@ export function signQuote(payload: QuotePayload, secret: string): string {
 
 export function verifyQuote(token: string, secret: string, nowMs: number = Date.now()): QuotePayload {
   const parts = typeof token === "string" ? token.split(".") : [];
-  if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Error(INVALID);
+  if (parts.length !== 2 || !parts[0] || !parts[1]) throw new ShippingQuoteError(INVALID);
   const expected = Buffer.from(mac(parts[0], secret));
   const actual = Buffer.from(parts[1]);
-  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw new Error(INVALID);
+  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw new ShippingQuoteError(INVALID);
   let payload: QuotePayload;
-  try { payload = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); } catch { throw new Error(INVALID); }
-  if (typeof payload?.exp !== "number" || payload.exp < nowMs || typeof payload.amountEur !== "number") throw new Error(INVALID);
+  try { payload = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); } catch { throw new ShippingQuoteError(INVALID); }
+  if (typeof payload?.exp !== "number" || payload.exp < nowMs || typeof payload.amountEur !== "number") throw new ShippingQuoteError(INVALID);
   return payload;
 }

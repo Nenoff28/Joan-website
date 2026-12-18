@@ -29,15 +29,26 @@ export function AdminOrderShipping({ orderRequestId, canAct }: { orderRequestId:
     onSettled: () => { creating.current = false; setConfirmCreate(false); },
   });
   const track = trpc.integrations.order.track.useMutation({ onSuccess: () => { toast.success("Проследяването е обновено."); refresh(); }, onError: (e) => toast.error(e.message) });
+  // The tab opens inside the click: a window.open after the request returns is blocked as a popup.
+  const labelTab = useRef<Window | null>(null);
   const label = trpc.integrations.order.label.useMutation({
     onSuccess: (file) => {
       const bytes = Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-      window.open(url, "_blank", "noopener");
+      const tab = labelTab.current;
+      labelTab.current = null;
+      if (tab && !tab.closed) tab.location.href = url;
+      else Object.assign(document.createElement("a"), { href: url, download: `etiket-${orderRequestId}.pdf` }).click();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     },
-    onError: (e) => toast.error(e.message),
+    onError: (e) => { labelTab.current?.close(); labelTab.current = null; toast.error(e.message); },
   });
+  const openLabel = () => {
+    if (labelTab.current || label.isPending) return; // a fast double click would open two tabs
+    labelTab.current = window.open("", "_blank");
+    if (labelTab.current) labelTab.current.opener = null;
+    label.mutate({ orderRequestId });
+  };
   const cancel = trpc.integrations.order.cancelShipment.useMutation({
     onSuccess: () => { toast.success("Товарителницата е отказана."); setCancelOpen(false); setCancelComment(""); refresh(); },
     onError: (e) => toast.error(e.message),
@@ -126,7 +137,7 @@ export function AdminOrderShipping({ orderRequestId, canAct }: { orderRequestId:
           )}
           {active && (
             <>
-              <button type="button" className="ord-ship-btn" disabled={label.isPending} onClick={() => label.mutate({ orderRequestId })}>{label.isPending ? <Loader2 size={15} className="animate-spin" /> : <FileDown size={15} />} Етикет (PDF)</button>
+              <button type="button" className="ord-ship-btn" disabled={label.isPending} onClick={openLabel}>{label.isPending ? <Loader2 size={15} className="animate-spin" /> : <FileDown size={15} />} Етикет (PDF)</button>
               <button type="button" className="ord-ship-btn" disabled={track.isPending} onClick={() => track.mutate({ orderRequestId })}>{track.isPending ? <Loader2 size={15} className="animate-spin" /> : <Route size={15} />} Провери проследяването</button>
               <button type="button" className="ord-ship-btn ord-ship-danger" onClick={() => setCancelOpen(true)}><XCircle size={15} /> Откажи товарителницата</button>
             </>

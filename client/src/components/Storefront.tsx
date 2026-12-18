@@ -1,6 +1,6 @@
 import { publicMediaUrl } from "@/lib/media";
 import { QuantityInput } from "@/components/QuantityInput";
-import { displayPrice } from "@/lib/price";
+import { displayPrice, sumPrices } from "@/lib/price";
 /**
  * DESIGN REMINDER — Red Workshop Modernism: dense, direct commerce hierarchy;
  * Joan Signal Red denotes action and selection only; neutral mineral surfaces keep products primary.
@@ -12,6 +12,7 @@ import { useFavorites } from "@/contexts/FavoritesContext";
 import { useCart } from "@/contexts/CartContext";
 import CookieConsent from "@/components/CookieConsent";
 import { useCatalogue, useCataloguePage, useCatalogueProducts } from "@/hooks/useCatalogue";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import type { CatalogueCategory, ManagedProduct } from "@/hooks/useCatalogue";
 import { stripSizeFromName } from "@shared/sizeVariants";
 import { trpc } from "@/lib/trpc";
@@ -176,20 +177,22 @@ function Header() {
   const { items: cartItems, count: cartCount, addItem, removeItem, setQuantity, normalizeSlugs } = useCart();
   const { products: cartProducts } = useCatalogueProducts(cartItems.map((item) => item.slug));
   useEffect(() => normalizeSlugs(cartProducts.flatMap((product) => product.legacyPublicSlug ? [{ from: product.legacyPublicSlug, to: product.slug }] : [])), [cartProducts, normalizeSlugs]);
-  const searchInput = useMemo(() => ({ page: 1, pageSize: 4, query: query.trim() || undefined, sort: "relevance" as const }), [query]);
-  const searchResults = useCataloguePage(searchInput);
+  // One request after typing pauses, none for an empty box (it used to run on every page load and every key).
+  const searchTerm = useDebouncedValue(query.trim(), 250);
+  const searchInput = useMemo(() => ({ page: 1, pageSize: 4, query: searchTerm || undefined, sort: "relevance" as const }), [searchTerm]);
+  const searchResults = useCataloguePage(searchInput, { enabled: Boolean(searchTerm) });
   const cartRows = cartItems.flatMap((line) => {
     const product = cartProducts.find((item) => item.slug === line.slug || item.legacyPublicSlug === line.slug);
     return product ? [{ product, quantity: line.quantity }] : [];
   });
-  const cartTotal = cartRows.reduce((total, row) => total + (Number(row.product.price?.replace("€", "")) || 0) * row.quantity, 0);
+  const cartTotal = sumPrices(cartRows.map((row) => ({ price: row.product.price, quantity: row.quantity })));
   const cartCopy = language === "bg" ? { heading: "Вашата количка", empty: "Количката е празна.", browse: "Разгледайте продуктите", remove: "Премахни", review: "Преглед на цялата количка", count: "артикула", total: "Общо" } : { heading: "Your cart", empty: "Your cart is empty.", browse: "Browse products", remove: "Remove", review: "Review full cart", count: "items", total: "Total" };
 
   const routeCategorySlug = useMemo(
     () => categories.find((category) => activeCategoryPath(location, category.slug))?.slug ?? null,
     [categories, location],
   );
-  const searchMatches = query.trim() ? searchResults.products : [];
+  const searchMatches = query.trim() && searchTerm ? searchResults.products : [];
 
   function submitSearch(event: FormEvent) {
     event.preventDefault();

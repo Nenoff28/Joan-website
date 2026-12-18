@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { persistIfChanged, readStorage } from "@/lib/safeStorage";
 import "./cookieConsent.css";
 
 const CONSENT_KEY = "joan-cookie-consent";
@@ -32,7 +33,7 @@ export default function CookieConsent() {
   const [consent, setConsent] = useState<Consent>(null);
 
   useEffect(() => {
-    const stored = window.localStorage.getItem(CONSENT_KEY) as Consent;
+    const stored = readStorage(CONSENT_KEY) as Consent;
     if (stored === "accepted") {
       setConsent(stored);
       loadAnalytics();
@@ -47,7 +48,7 @@ export default function CookieConsent() {
   }, []);
 
   const choose = (value: Exclude<Consent, null>) => {
-    window.localStorage.setItem(CONSENT_KEY, value);
+    persistIfChanged(CONSENT_KEY, value);
     setConsent(value);
     if (value === "accepted") loadAnalytics();
     else removeAnalytics();

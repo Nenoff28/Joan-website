@@ -1,6 +1,6 @@
 // DATABASE tests against joan_integrations_test with a fake courier (no network). Run with INTEGRATIONS_DB_TESTS=1; they delete their own rows.
 import "dotenv/config";
-import { and, eq, inArray } from "drizzle-orm";
+import { asc, and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { catalogueProducts, integrationSettings, orderRequestItems, orderRequests, orderShipping, productLogistics, shipmentEvents, shipments } from "../drizzle/schema";
 import { createOrderRequest } from "./catalogueService";
@@ -11,9 +11,10 @@ import { hashParcels, signQuote } from "./couriers/quoteToken";
 import { getDb } from "./db";
 import { cancelShipmentForOrder, createShipmentForOrder, getShipmentLabel, getShipmentView, refreshTracking } from "./shipments";
 
+import { holdIntegrationSettingsLock, productSlice } from "./dbTestIsolation";
 const enabled = process.env.INTEGRATIONS_DB_TESTS === "1" && /joan_integrations_test/.test(process.env.DATABASE_URL ?? "");
 const suite = enabled ? describe : describe.skip;
-const customer = { fullName: "Тест Клиент", email: "synthetic@example.test", phone: "0888000000", address: "ул. Тестова 1", city: "София", postcode: "1000" };
+const customer = { fullName: "Тест Клиент", email: "synthetic+shipments@example.test", phone: "0888000000", address: "ул. Тестова 1", city: "София", postcode: "1000" };
 const created = { shipmentNumber: "900000001", parcelNumbers: ["900000001"], priceEur: 3.54, pickupDate: "2026-12-16", deliveryDeadline: "2026-12-17T17:30:00+0200" };
 const actor = { id: 1, name: "Тест Оператор" };
 
@@ -33,10 +34,14 @@ let productId = 0;
 const requestNumbers: string[] = [];
 
 suite("shipment lifecycle (REAL database, fake courier)", () => {
+  // Registered first: takes the settings lock before setup and, as the first afterAll, releases it last.
+  let releaseLock: (() => Promise<void>) | undefined;
+  beforeAll(async () => { releaseLock = await holdIntegrationSettingsLock(); }, 320_000);
+  afterAll(async () => { await releaseLock?.(); });
   beforeAll(async () => {
     const db = (await getDb())!;
     const [row] = await db.select({ id: catalogueProducts.id, slug: catalogueProducts.slug, price: catalogueProducts.priceEur }).from(catalogueProducts)
-      .where(and(eq(catalogueProducts.availability, "in_stock"), eq(catalogueProducts.isActive, true), eq(catalogueProducts.isArchived, false))).limit(1);
+      .where(and(eq(catalogueProducts.availability, "in_stock"), eq(catalogueProducts.isActive, true), eq(catalogueProducts.isArchived, false))).orderBy(asc(catalogueProducts.id)).offset(productSlice.shipments).limit(1);
     productId = row.id; productSlug = row.slug;
     await db.delete(productLogistics).where(eq(productLogistics.productId, productId));
     await db.insert(productLogistics).values({ productId, weightKg: "2.000" });

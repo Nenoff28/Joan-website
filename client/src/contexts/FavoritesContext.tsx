@@ -1,6 +1,7 @@
 /** Red Workshop Modernism state: saved products are lightweight, local, and always reversible. */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { SlugMigration } from "./CartContext";
+import { onStorageKeyChange, persistIfChanged, readStorage } from "@/lib/safeStorage";
 
 export function normalizeFavoriteSlugs(slugs: Set<string>, migrations: SlugMigration[]) {
   const replacements = new Map(migrations.filter((migration) => migration.from && migration.to && migration.from !== migration.to).map((migration) => [migration.from, migration.to]));
@@ -25,7 +26,7 @@ const FavoritesContext = createContext<FavoritesContextValue | null>(null);
 function readFavorites() {
   if (typeof window === "undefined") return new Set<string>();
   try {
-    const stored = JSON.parse(localStorage.getItem(FAVORITES_STORAGE_KEY) ?? "[]");
+    const stored = JSON.parse(readStorage(FAVORITES_STORAGE_KEY) ?? "[]");
     return new Set(Array.isArray(stored) ? stored.filter((slug): slug is string => typeof slug === "string") : []);
   } catch {
     return new Set<string>();
@@ -38,8 +39,9 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { setFavoriteSlugs(readFavorites()); setHydrated(true); }, []);
   useEffect(() => {
-    if (hydrated) localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(Array.from(favoriteSlugs)));
+    if (hydrated) persistIfChanged(FAVORITES_STORAGE_KEY, JSON.stringify(Array.from(favoriteSlugs)));
   }, [favoriteSlugs, hydrated]);
+  useEffect(() => onStorageKeyChange(FAVORITES_STORAGE_KEY, () => setFavoriteSlugs(readFavorites())), []);
 
   const toggleFavorite = useCallback((slug: string) => {
     setFavoriteSlugs((current) => {

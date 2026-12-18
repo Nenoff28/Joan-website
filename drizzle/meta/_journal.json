@@ -267,6 +267,13 @@
       "when": 1797424303777,
       "tag": "0037_curly_proudstar",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "5",
+      "when": 1797575216200,
+      "tag": "0038_order_idempotency_key",
+      "breakpoints": true
     }
   ]
 }

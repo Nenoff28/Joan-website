@@ -1,7 +1,7 @@
 // DATABASE tests (joan_integrations_test, synthetic data, fake courier). Run with INTEGRATIONS_DB_TESTS=1.
 import "dotenv/config";
 import { readFileSync } from "node:fs";
-import { and, eq } from "drizzle-orm";
+import { asc, and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { catalogueProducts, integrationSettings, orderRequestItems, orderRequests, orderShipping, productLogistics } from "../drizzle/schema";
 import { createOrderRequest } from "./catalogueService";
@@ -10,17 +10,22 @@ import { getOrderShippingAdminView, recalculateOrderShipping } from "./couriers/
 import { hashParcels, signQuote } from "./couriers/quoteToken";
 import { getDb } from "./db";
 
+import { holdIntegrationSettingsLock, productSlice } from "./dbTestIsolation";
 const enabled = process.env.INTEGRATIONS_DB_TESTS === "1" && /joan_integrations_test/.test(process.env.DATABASE_URL ?? "");
 const suite = enabled ? describe : describe.skip;
-const customer = { fullName: "Тест Клиент", email: "synthetic@example.test", phone: "0888000000", address: "ул. Тестова 1", city: "София", postcode: "1000" };
+const customer = { fullName: "Тест Клиент", email: "synthetic+orderShippingAdmin@example.test", phone: "0888000000", address: "ул. Тестова 1", city: "София", postcode: "1000" };
 const numbers: string[] = [];
 let productId = 0;
 let slug = "";
 
 suite("order shipping admin (REAL database, fake courier)", () => {
+  // Registered first: takes the settings lock before setup and, as the first afterAll, releases it last.
+  let releaseLock: (() => Promise<void>) | undefined;
+  beforeAll(async () => { releaseLock = await holdIntegrationSettingsLock(); }, 320_000);
+  afterAll(async () => { await releaseLock?.(); });
   beforeAll(async () => {
     const db = (await getDb())!;
-    const [row] = await db.select({ id: catalogueProducts.id, slug: catalogueProducts.slug }).from(catalogueProducts).where(and(eq(catalogueProducts.availability, "in_stock"), eq(catalogueProducts.isActive, true), eq(catalogueProducts.isArchived, false))).limit(1);
+    const [row] = await db.select({ id: catalogueProducts.id, slug: catalogueProducts.slug }).from(catalogueProducts).where(and(eq(catalogueProducts.availability, "in_stock"), eq(catalogueProducts.isActive, true), eq(catalogueProducts.isArchived, false))).orderBy(asc(catalogueProducts.id)).offset(productSlice.orderShippingAdmin).limit(1);
     productId = row.id; slug = row.slug;
     await db.delete(productLogistics).where(eq(productLogistics.productId, productId));
     await db.delete(integrationSettings).where(eq(integrationSettings.provider, "speedy"));

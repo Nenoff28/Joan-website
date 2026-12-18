@@ -1,9 +1,8 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ComponentType } from "react";
 import { Route, Switch, useLocation } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
-import { ThemeProvider } from "./contexts/ThemeContext";
 import { LanguageProvider } from "./contexts/LanguageContext";
 import { useLanguage } from "./contexts/LanguageContext";
 import { FavoritesProvider } from "./contexts/FavoritesContext";
@@ -29,29 +28,16 @@ const AdminContactEnquiryDetail = lazy(() => import("./pages/AdminContactEnquiry
 
 // Gated admin pages are client-rendered: renderToString must never enter a lazy
 // boundary on the server. The initial client render matches this same shell.
-function AdminClientRoute() {
+function ClientOnly({ page: Page }: { page: ComponentType }) {
   const [ready, setReady] = useState(false);
   const { language } = useLanguage();
   useEffect(() => { setReady(true); }, []);
   if (!ready) return <main className="page-frame"><p className="py-12 text-sm text-slate-600">{language === "en" ? "Loading…" : "Зареждане…"}</p></main>;
-  return <Admin />;
+  return <Page />;
 }
-
-function AdminOrderDetailClientRoute() {
-  const [ready, setReady] = useState(false);
-  const { language } = useLanguage();
-  useEffect(() => { setReady(true); }, []);
-  if (!ready) return <main className="page-frame"><p className="py-12 text-sm text-slate-600">{language === "en" ? "Loading…" : "Зареждане…"}</p></main>;
-  return <AdminOrderDetail />;
-}
-
-function AdminContactEnquiryDetailClientRoute() {
-  const [ready, setReady] = useState(false);
-  const { language } = useLanguage();
-  useEffect(() => { setReady(true); }, []);
-  if (!ready) return <main className="page-frame"><p className="py-12 text-sm text-slate-600">{language === "en" ? "Loading…" : "Зареждане…"}</p></main>;
-  return <AdminContactEnquiryDetail />;
-}
+const AdminClientRoute = () => <ClientOnly page={Admin} />;
+const AdminOrderDetailClientRoute = () => <ClientOnly page={AdminOrderDetail} />;
+const AdminContactEnquiryDetailClientRoute = () => <ClientOnly page={AdminContactEnquiryDetail} />;
 
 const scrollKey = () => `joan-scroll:${window.location.pathname}${window.location.search}`;
 let cameFromHistory = false;
@@ -169,7 +155,6 @@ export function AppContent() {
 function App() {
   return (
     <ErrorBoundary>
-      <ThemeProvider defaultTheme="light">
         <LanguageProvider>
           <CartProvider>
             <FavoritesProvider>
@@ -181,7 +166,6 @@ function App() {
             </FavoritesProvider>
           </CartProvider>
         </LanguageProvider>
-      </ThemeProvider>
     </ErrorBoundary>
   );
 }

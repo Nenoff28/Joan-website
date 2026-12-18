@@ -1,4 +1,5 @@
 import type { Product } from "@/lib/storeData";
+import { priceCents } from "@/lib/price";
 
 type SeoProduct = Product & { sku?: string };
 
@@ -8,8 +9,8 @@ function cleanString(value: string | undefined) {
 }
 
 function priceNumber(value: string | undefined) {
-  const numeric = Number(value?.replace("€", "").trim());
-  return Number.isFinite(numeric) ? numeric.toFixed(2) : undefined;
+  const cents = priceCents(value);
+  return cents === null ? undefined : (cents / 100).toFixed(2);
 }
 
 export function productStructuredData(product: SeoProduct) {

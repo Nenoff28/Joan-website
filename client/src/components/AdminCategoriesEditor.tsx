@@ -129,6 +129,8 @@ export default function AdminCategoriesEditor({
       utils.admin.categories.invalidate(),
       utils.admin.productCategories.invalidate(),
       utils.admin.products.invalidate(),
+      utils.admin.productList.invalidate(),
+      utils.admin.productIds.invalidate(),
       utils.admin.operations.invalidate(),
       utils.catalogue.metadata.invalidate(),
       utils.catalogue.page.invalidate(),

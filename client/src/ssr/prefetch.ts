@@ -22,13 +22,10 @@ export async function prefetchForPath(url: string, queryClient: QueryClient, pre
   const requestedPage = Number.isFinite(requestedPageValue) && requestedPageValue > 0 ? Math.floor(requestedPageValue) : 1;
   const metadataInput = { language: "bg" as const };
   const metadataPromise = prefetch.metadata(metadataInput);
-  const headerSearch = { page: 1, pageSize: 4, language: "bg" as const, query: undefined, sort: "relevance" as const };
-  const headerSearchPromise = prefetch.page(headerSearch);
   if (path === "/") {
     const homeInput = { page: 1, pageSize: 12, language: "bg" as const, sort: "relevance" as const };
-    const [metadata, headerSearchData, homeData, bestSellerData, brochureData] = await Promise.all([metadataPromise, headerSearchPromise, prefetch.page(homeInput), prefetch.bestSellers(metadataInput), prefetch.brochure()]);
+    const [metadata, homeData, bestSellerData, brochureData] = await Promise.all([metadataPromise, prefetch.page(homeInput), prefetch.bestSellers(metadataInput), prefetch.brochure()]);
     seed(queryClient, getQueryKey(trpc.catalogue.metadata, metadataInput, "query"), metadata);
-    seed(queryClient, getQueryKey(trpc.catalogue.page, headerSearch, "query"), headerSearchData);
     seed(queryClient, getQueryKey(trpc.catalogue.page, homeInput, "query"), homeData);
     seed(queryClient, getQueryKey(trpc.catalogue.bestSellers, metadataInput, "query"), bestSellerData);
     seed(queryClient, getQueryKey(trpc.catalogue.brochure, undefined, "query"), brochureData);
@@ -36,7 +33,6 @@ export async function prefetchForPath(url: string, queryClient: QueryClient, pre
   }
   const metadata = await metadataPromise;
   await seed(queryClient, getQueryKey(trpc.catalogue.metadata, metadataInput, "query"), metadata);
-  await seed(queryClient, getQueryKey(trpc.catalogue.page, headerSearch, "query"), await headerSearchPromise);
   if (path === "/products") {
     const input: CataloguePageInput = { page: requestedPage, pageSize: 48, language: "bg", availability: [], promotion: promotion || undefined, sort: "relevance" };
     seed(queryClient, getQueryKey(trpc.catalogue.metadata, { language: "bg" }, "query"), metadata);

@@ -1,4 +1,5 @@
 import { trpc } from "@/lib/trpc";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { CheckSquare, Edit3, Eye, Filter, Save, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -34,7 +35,8 @@ const labels: Record<Status, string> = { pending: "Чакащ", generated: "Ге
 
 export default function AdminManualContent() {
   const [status, setStatus] = useState<Status | "">("");
-  const [query, setQuery] = useState("");
+  const [queryInput, setQuery] = useState("");
+  const query = useDebouncedValue(queryInput);
   const [categoryId, setCategoryId] = useState<number | "">("");
   const [categorySearch, setCategorySearch] = useState("");
   const [availability, setAvailability] = useState<"all" | "in_stock" | "not_in_stock">("all");
@@ -105,7 +107,7 @@ export default function AdminManualContent() {
     <div className="admin-panel admin-manual-panel">
       <div className="admin-panel-head"><div><h2>Продукти</h2><p>Избери продукт, за да се отвори редакторът отдясно.</p></div><span className="admin-manual-total">Общо: {contentQuery.data?.total ?? 0}</span></div>
       <div className="admin-ai-filter-panel"><div className="admin-ai-filter-heading"><strong><Filter size={15} /> Филтриране и сортиране</strong><span>Комбинирай филтрите за по-бързо намиране.</span></div><div className="admin-ai-filters">
-        <label className="admin-search"><Search size={15} /><input value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder="Име, марка или SKU" aria-label="Търсене на продукт" /></label>
+        <label className="admin-search"><Search size={15} /><input value={queryInput} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder="Име, марка или SKU" aria-label="Търсене на продукт" /></label>
         <select value={status} onChange={e => { setStatus(e.target.value as Status | ""); setPage(1); }} aria-label="Филтър по статус"><option value="">Всички статуси</option>{Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
         <label className="admin-ai-category-search"><Search size={14} /><input value={categorySearch} onChange={e => setCategorySearch(e.target.value)} placeholder="Търсене на категория" aria-label="Търсене на категория" /></label>
         <select value={categoryId} onChange={e => { setCategoryId(e.target.value ? Number(e.target.value) : ""); setPage(1); }} aria-label="Филтър по категория"><option value="">Всички категории</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name} ({category.count})</option>)}</select>

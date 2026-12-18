@@ -1,5 +1,6 @@
 /** Red Workshop Modernism language layer: operational customer controls stay concise and readable in both Bulgarian and English. */
 import { createContext, ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { persistIfChanged, readStorage } from "@/lib/safeStorage";
 
 export type Language = "bg" | "en";
 
@@ -19,10 +20,10 @@ const LanguageContext = createContext<LanguageContextValue | null>(null);
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<Language>("bg");
   useEffect(() => {
-    const savedLanguage = localStorage.getItem("joan-language");
+    const savedLanguage = readStorage("joan-language");
     if (savedLanguage === "en") setLanguageState("en");
   }, []);
-  useEffect(() => { document.documentElement.lang = language; localStorage.setItem("joan-language", language); }, [language]);
+  useEffect(() => { document.documentElement.lang = language; persistIfChanged("joan-language", language); }, [language]);
   const value = useMemo(() => ({ language, setLanguage: setLanguageState, t: (key: CopyKey) => copy[language][key] }), [language]);
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }

@@ -70,6 +70,7 @@ describe("promotion campaigns", () => {
     expect(router).toContain('promotionProducts: permissionProcedure("promotions.read").input');
     expect(router).toContain('promotionCategories: permissionProcedure("promotions.read")');
     expect(service).toContain("export async function getAdminPromotionProducts(categoryId?: number)");
-    expect(service).toContain("product.subcategoryIds.includes(categoryId)");
+    // Same branch rule as the products list (direct category or the canonical category path); parity is checked against the database in adminProductList.db.test.ts.
+    expect(service).toContain("const inCategory = Array.from(await categoryProductIds(db, categoryId));");
   });
 });

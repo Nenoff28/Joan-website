@@ -1,6 +1,6 @@
 import { trpc } from "@/lib/trpc";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { categories as fallbackCategories, products as fallbackProducts, type Product } from "@/lib/storeData";
+import { categories as fallbackCategories, type Product } from "@/lib/storeData";
 import { categoryTreeFor, type CategoryNode } from "@/lib/categoryHierarchy";
 
 export type CatalogueIconName = "drill" | "trees" | "house" | "bath" | "lamp" | "panels-top-left" | "waves" | "lock-keyhole" | "paint-roller" | "brick-wall" | "hard-hat";
@@ -41,7 +41,6 @@ export type ManagedProduct = Product & {
 };
 
 const staticCategories = fallbackCategories.map((category) => ({ ...category, subcategories: categoryTreeFor(category.slug, category.subcategories) })) as CatalogueCategory[];
-const staticProducts = fallbackProducts as ManagedProduct[];
 
 function publicCategories(data: { categories: Array<Omit<CatalogueCategory, "icon" | "subcategories"> & { icon: string; subcategories: CategoryNode[] }> } | undefined) {
   return data?.categories.map((category) => ({ ...category, icon: category.icon as CatalogueIconName, subcategories: categoryTreeFor(category.slug, category.subcategories) })) ?? staticCategories;
@@ -65,12 +64,12 @@ export type CataloguePageInput = {
 export function useCatalogue() {
   const { language } = useLanguage();
   const query = trpc.catalogue.metadata.useQuery({ language }, { staleTime: 300_000, retry: 1 });
-  return { categories: publicCategories(query.data), products: staticProducts, isLoading: query.isLoading, isDatabaseCatalogue: Boolean(query.data), error: query.error };
+  return { categories: publicCategories(query.data), isLoading: query.isLoading, isDatabaseCatalogue: Boolean(query.data), error: query.error };
 }
 
-export function useCataloguePage(input: CataloguePageInput) {
+export function useCataloguePage(input: CataloguePageInput, options: { enabled?: boolean } = {}) {
   const { language } = useLanguage();
-  const query = trpc.catalogue.page.useQuery({ ...input, language }, { staleTime: 60_000, retry: 1 });
+  const query = trpc.catalogue.page.useQuery({ ...input, language }, { staleTime: 60_000, retry: 1, enabled: options.enabled ?? true });
   return { ...query, products: (query.data?.products ?? []) as ManagedProduct[], total: query.data?.total ?? 0, brands: query.data?.brands ?? [], page: query.data?.page ?? input.page, pageSize: query.data?.pageSize ?? input.pageSize };
 }
 

@@ -51,6 +51,8 @@ const fixtures = vi.hoisted(() => {
     getAdminOrders: vi.fn(),
     getAdminOrderDetail: vi.fn(),
     getAdminProducts: vi.fn(),
+    getAdminProductPage: vi.fn(),
+    getAdminProductIds: vi.fn(),
     getAdminSummary: vi.fn(),
     getPublicBestSellers: vi.fn(),
     getPublicBrochure: vi.fn(),
@@ -347,6 +349,17 @@ describe("mapped admin tRPC permission procedures", () => {
     await expect(caller.admin.restoreCategory({ id: 501 })).resolves.toMatchObject({ id: 501, isArchived: false });
     expect(fixtures.catalogueService.setAdminCategoryArchived).toHaveBeenNthCalledWith(1, 501, true, 41);
     expect(fixtures.catalogueService.setAdminCategoryArchived).toHaveBeenNthCalledWith(2, 501, false, 41);
+  });
+
+  it("pages the product list for product readers and keeps select-all ids for writers", async () => {
+    configureCustomerRole("inventory-only", ["inventory.read"]);
+    await expect(appRouter.createCaller(contextFor(null)).admin.productList({ page: 1, pageSize: 50 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    configureCustomerRole("product-reader", ["products.read"]);
+    fixtures.catalogueService.getAdminProductPage.mockResolvedValueOnce({ products: [], total: 0 });
+    await appRouter.createCaller(contextFor(null)).admin.productList({ page: 2, pageSize: 50, search: " bosch ", sort: "price-asc" });
+    expect(fixtures.catalogueService.getAdminProductPage).toHaveBeenCalledWith(expect.objectContaining({ page: 2, search: "bosch", sort: "price-asc" }));
+    await expect(appRouter.createCaller(contextFor(null)).admin.productIds({})).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(appRouter.createCaller(contextFor(null)).admin.productList({ page: 1, pageSize: 5000 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("denies both archive and restore to read-only product roles and operators", async () => {

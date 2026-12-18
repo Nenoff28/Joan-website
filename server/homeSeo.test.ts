@@ -57,9 +57,8 @@ describe("homepage SEO audit regressions", () => {
     expect(prefetchSource).toContain(
       'const metadataPromise = prefetch.metadata(metadataInput)'
     );
-    expect(prefetchSource).toContain(
-      "const headerSearchPromise = prefetch.page(headerSearch)"
-    );
+    // The header search runs only once the visitor types, so SSR no longer queries an empty search.
+    expect(prefetchSource).not.toContain("headerSearch");
   });
 
   it("keeps the homepage focused after removing the guide and company-statistic blocks", () => {

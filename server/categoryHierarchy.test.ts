@@ -70,7 +70,7 @@ describe("public Joan category hierarchy", () => {
   it("provides a complete catalogue route instead of mapping all products to Tools", () => {
     expect(appSource).toContain('path={"/products"} component={AllProducts}');
     expect(categorySource).toContain("export function AllProducts() { return <CataloguePage showAll />; }");
-    expect(categorySource).toContain("const cataloguePage = useCataloguePage(catalogueInput)");
+    expect(categorySource).toContain("const cataloguePage = useCataloguePage(catalogueInput, { enabled: !unknownCategory })");
     expect(categorySource).toContain("categorySlug: showAll ? undefined : category?.slug");
     expect(categorySource).toContain("const catalogueInput = useMemo(() =>");
     expect(categorySource).toContain("const navigateToCatalogue = (href: string)");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hashAddress, hashParcels, signQuote } from "./couriers/quoteToken";
+import { hashAddress, hashParcels, ShippingQuoteError, signQuote } from "./couriers/quoteToken";
 import { parseIntegrationConfig } from "./couriers/settings";
 import { resolveOrderShipping } from "./couriers/orderShipping";
 
@@ -77,5 +77,20 @@ describe("resolveOrderShipping", () => {
   it("uses the configured payer", () => {
     const values = resolveOrderShipping({ ...base, config: { ...config, payer: "sender" }, shipping: { quoteToken: token(), provider: "speedy", deliveryType: "office", officeCode: "2" } })!;
     expect(values.payer).toBe("sender");
+  });
+});
+
+describe("ShippingQuoteError", () => {
+  // Checkout refreshes the quote only for these errors, so they must be recognisable; other failures must not trigger a courier call.
+  it("marks expired, mismatched, missing and cart-changed quotes, and nothing else", () => {
+    const cases = [
+      { quoteToken: token({ exp: now - 1 }), provider: "speedy", deliveryType: "office", officeCode: "2" },
+      { quoteToken: token(), provider: "speedy", deliveryType: "office", officeCode: "999" },
+      { provider: "speedy", deliveryType: "office", officeCode: "2" },
+      { quoteToken: token({ parcelsHash: "other" }), provider: "speedy", deliveryType: "office", officeCode: "2" },
+    ] as const;
+    const thrown = (shipping: unknown) => { try { resolveOrderShipping({ ...base, shipping: shipping as any }); } catch (error) { return error; } return null; };
+    for (const shipping of cases) expect(thrown(shipping)).toBeInstanceOf(ShippingQuoteError);
+    expect(resolveOrderShipping({ ...base, shipping: { quoteToken: token(), provider: "speedy", deliveryType: "office", officeCode: "2" } })).not.toBeNull();
   });
 });

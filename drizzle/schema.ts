@@ -387,6 +387,8 @@ export const promotionCampaignProducts = mysqlTable("promotion_campaign_products
 export const orderRequests = mysqlTable("order_requests", {
   id: int("id").autoincrement().primaryKey(),
   requestNumber: varchar("requestNumber", { length: 32 }).notNull().unique(),
+  /** Client-generated per checkout attempt: a repeated submit returns the first order instead of creating a second. */
+  idempotencyKey: varchar("idempotencyKey", { length: 64 }).unique(),
   productId: int("productId").references(() => catalogueProducts.id),
   productName: varchar("productName", { length: 500 }).notNull(),
   productSku: varchar("productSku", { length: 96 }),

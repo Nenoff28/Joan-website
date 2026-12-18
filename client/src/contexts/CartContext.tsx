@@ -2,6 +2,7 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 import { MAX_ITEM_QUANTITY } from "@shared/cart";
+import { onStorageKeyChange, persistIfChanged, readStorage } from "@/lib/safeStorage";
 export type CartLine = { slug: string; quantity: number };
 export type SlugMigration = { from: string; to: string };
 
@@ -33,7 +34,7 @@ const CartContext = createContext<CartContextValue | null>(null);
 function readCart(): CartLine[] {
   if (typeof window === "undefined") return [];
   try {
-    const stored = JSON.parse(localStorage.getItem(CART_STORAGE_KEY) ?? "[]");
+    const stored = JSON.parse(readStorage(CART_STORAGE_KEY) ?? "[]");
     if (!Array.isArray(stored)) return [];
     return stored.flatMap((item) => typeof item?.slug === "string" && Number.isFinite(item?.quantity) && item.quantity > 0 ? [{ slug: item.slug, quantity: Math.min(Math.floor(item.quantity), MAX_ITEM_QUANTITY) }] : []);
   } catch {
@@ -46,7 +47,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => { setItems(readCart()); setHydrated(true); }, []);
-  useEffect(() => { if (hydrated) localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(items)); }, [hydrated, items]);
+  useEffect(() => { if (hydrated) persistIfChanged(CART_STORAGE_KEY, JSON.stringify(items)); }, [hydrated, items]);
+  // Another tab changed the cart: take its version instead of overwriting it with this tab's older copy.
+  useEffect(() => onStorageKeyChange(CART_STORAGE_KEY, () => setItems(readCart())), []);
 
   const addItem = useCallback((slug: string, quantity = 1) => {
     const safeQuantity = Math.max(1, Math.min(Math.floor(quantity) || 1, MAX_ITEM_QUANTITY));

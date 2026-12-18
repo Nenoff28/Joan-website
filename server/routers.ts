@@ -1,4 +1,7 @@
 import { TRPCError } from "@trpc/server";
+import { ShippingQuoteError } from "./couriers/quoteToken";
+import { adminProductSorts } from "@shared/adminProductList";
+
 import { MAX_ITEM_QUANTITY } from "@shared/cart";
 import { additionalCustomerProcedures, assertCustomerSameOrigin } from "./customerAuthRouter";
 import { clientAddress } from "./_core/clientAddress";
@@ -27,6 +30,8 @@ import {
   getAdminOrderDetail,
   getAdminInventoryProducts,
   getAdminProducts,
+  getAdminProductIds,
+  getAdminProductPage,
   getAdminSummary,
   getAdminOperations,
   getAdminPromotionCampaigns,
@@ -58,6 +63,7 @@ import {
   uploadProductImage,
   uploadCategoryImage,
   logAdminActivity,
+  OrderReplayMismatchError,
 } from "./catalogueService";
 import {
   clearCustomerSession,
@@ -73,6 +79,7 @@ import { exportDatabase, importDatabase, previewDatabaseImport } from "./databas
 import { shippingRouter } from "./shippingRouter";
 import { integrationsRouter } from "./integrationsRouter";
 
+const adminProductListInput = z.object({ includeArchived: z.boolean().optional(), search: z.string().trim().max(160).optional(), brand: z.string().trim().max(160).optional(), categoryId: z.number().int().positive().optional(), availability: z.enum(["all", "in_stock", "on_request", "out_of_stock"]).optional(), publication: z.enum(["all", "published", "hidden", "archived"]).optional(), qualityOnly: z.boolean().optional() });
 const availabilitySchema = z.enum(["in_stock", "on_request", "out_of_stock"]);
 const orderStatusSchema = z.enum(["new", "contacted", "confirmed", "closed", "cancelled"]);
 const contactEnquiryStatusSchema = z.enum(["new", "contacted", "closed"]);
@@ -153,6 +160,7 @@ export const appRouter = router({
       invoiceAddressAdditional: z.string().trim().max(1200).nullable().optional(),
       invoiceAdditionalInfo: z.string().trim().max(4000).nullable().optional(),
       shipping: orderShippingSchema.optional(),
+      idempotencyKey: z.string().trim().regex(/^[A-Za-z0-9-]{16,64}$/).optional(),
     }).refine((input) => Boolean(input.items?.length || (input.productSlug && input.quantity)), { message: "At least one product is required", path: ["items"] }).superRefine((input, ctx) => {
       if (!input.invoiceRequested) return;
       const required: Array<[keyof typeof input, string]> = [
@@ -165,7 +173,12 @@ export const appRouter = router({
         ["invoiceAddress", "Invoice address is required"],
       ];
       for (const [path, message] of required) if (!input[path]) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
-    })).mutation(({ input }) => createOrderRequest(input)),
+    })).mutation(({ input }) => createOrderRequest(input).catch((error) => {
+      // CONFLICT tells checkout to fetch a fresh delivery quote; every other failure keeps its usual code.
+      if (error instanceof ShippingQuoteError) throw new TRPCError({ code: "CONFLICT", message: error.message });
+      if (error instanceof OrderReplayMismatchError) throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+      throw error;
+    })),
   }),
   contact: router({
     createEnquiry: publicProcedure.input(z.object({
@@ -212,6 +225,8 @@ export const appRouter = router({
     operations: anyPermissionProcedure(["dashboard.read", "products.read", "inventory.read", "promotions.read", "orders.read", "activity.read"]).query(({ ctx }) => getAdminOperations(ctx.staff.permissions)),
     products: anyPermissionProcedure(["products.read", "inventory.read", "promotions.read"]).input(z.object({ includeArchived: z.boolean().optional() }).optional()).query(({ input }) => getAdminProducts(input)),
     promotionCampaigns: permissionProcedure("promotions.read").query(() => getAdminPromotionCampaigns()),
+    productList: permissionProcedure("products.read").input(adminProductListInput.extend({ sort: z.enum(adminProductSorts).optional(), page: z.number().int().min(1).max(10_000), pageSize: z.number().int().min(10).max(100) })).query(({ input }) => getAdminProductPage(input)),
+    productIds: permissionProcedure("products.write").input(adminProductListInput).query(({ input }) => getAdminProductIds(input)),
     promotionProducts: permissionProcedure("promotions.read").input(z.object({ categoryId: z.number().int().positive().optional() }).optional()).query(({ input }) => getAdminPromotionProducts(input?.categoryId)),
     promotionCategories: permissionProcedure("promotions.read").query(() => getAdminProductCategories()),
     inventory: permissionProcedure("inventory.read").input(z.object({ query: z.string().trim().max(160).optional(), categoryId: z.number().int().positive().optional() }).optional()).query(({ input }) => getAdminInventoryProducts(input)),
@@ -231,7 +246,7 @@ export const appRouter = router({
     createProduct: permissionProcedure("products.write").input(productPayloadSchema).mutation(({ input, ctx }) => createAdminProduct(input, ctx.staff.id ?? ctx.user.id)),
     updateProduct: permissionProcedure("products.write").input(z.object({ id: z.number().int().positive(), product: productPayloadSchema })).mutation(({ input, ctx }) => updateAdminProduct(input.id, input.product, ctx.staff.id ?? ctx.user.id)),
     setProductArchived: permissionProcedure("products.write").input(z.object({ id: z.number().int().positive(), archived: z.boolean() })).mutation(({ input, ctx }) => { const actorId = ctx.staff.id; if (!actorId) throw new Error("Липсва идентичност на оператора."); return setAdminProductArchived(input.id, input.archived, actorId); }),
-    setProductsActive: permissionProcedure("products.write").input(z.object({ ids: z.array(z.number().int().positive()).min(1).max(10_000), isActive: z.boolean() })).mutation(({ input, ctx }) => { const actorId = ctx.staff.id; if (!actorId) throw new Error("Липсва идентичност на оператора."); return setAdminProductsActive(input.ids, input.isActive, actorId); }),
+    setProductsActive: permissionProcedure("products.write").input(z.object({ ids: z.array(z.number().int().positive()).min(1).max(50_000), isActive: z.boolean() })).mutation(({ input, ctx }) => { const actorId = ctx.staff.id; if (!actorId) throw new Error("Липсва идентичност на оператора."); return setAdminProductsActive(input.ids, input.isActive, actorId); }),
     saveStockChanges: permissionProcedure("inventory.write").input(z.object({ changes: z.array(z.object({ id: z.number().int().positive(), stockQuantity: z.number().int().min(0).max(999999) })).min(1).max(100).superRefine((items, ctx) => { if (new Set(items.map(item => item.id)).size !== items.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Един артикул е добавен повече от веднъж." }); }) })).mutation(({ input, ctx }) => saveProductStockChanges(input.changes, ctx.user.id)),
     savePromotion: permissionProcedure("promotions.write").input(z.object({ id: z.number().int().positive(), priceEur: z.number().nonnegative().nullable(), oldPriceEur: z.number().nonnegative().nullable(), discountLabel: z.string().trim().max(48).nullable() })).mutation(({ input, ctx }) => saveProductPromotion(input, ctx.user.id)),
     createPromotionCampaign: permissionProcedure("promotions.write").input(z.object({ name: z.string().trim().min(2).max(160), discountPercent: z.number().positive().max(100).nullable().optional(), fixedPriceEur: z.number().nonnegative().nullable().optional(), startsAt: z.string().datetime(), endsAt: z.string().datetime().nullable().optional(), productIds: z.array(z.number().int().positive()).min(1).max(1000), productOverrides: z.array(z.object({ productId: z.number().int().positive(), discountPercent: z.number().positive().max(100).nullable().optional(), fixedPriceEur: z.number().nonnegative().nullable().optional(), startsAt: z.string().datetime().nullable().optional(), endsAt: z.string().datetime().nullable().optional() })).max(1000).optional() })).mutation(({ input, ctx }) => createPromotionCampaign(input, ctx.staff.id ?? ctx.user.id)),

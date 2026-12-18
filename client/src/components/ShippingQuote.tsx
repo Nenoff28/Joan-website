@@ -1,4 +1,5 @@
 import { displayPrice } from "@/lib/price";
+import { QUOTE_FRESH_MS } from "@/lib/submitGuard";
 import { trpc } from "@/lib/trpc";
 import { Clock, Info, Loader2, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -14,6 +15,8 @@ export type ShippingSelection = {
   address?: Address;
   token?: string;
   priceEur?: number;
+  /** When the server signed this quote (ms); checkout refreshes it before it expires. */
+  quotedAt?: number;
   shippingInTotal: boolean;
   pending: boolean;
 };
@@ -25,7 +28,8 @@ const dateFormat = new Intl.DateTimeFormat("bg-BG", { day: "numeric", month: "lo
 export function ShippingQuote({ items, request, language, onChange }: { items: Item[]; request: QuoteRequest | null; language: string; onChange: (selection: ShippingSelection | null) => void }) {
   const quote = trpc.shipping.quote.useQuery(
     request ? { items, deliveryType: request.deliveryType, ...(request.deliveryType === "address" ? { address: request.address } : { officeCode: request.officeCode }) } : (undefined as never),
-    { enabled: Boolean(request) && items.length > 0, retry: false, staleTime: 5 * 60_000 },
+    // Stale only shortly before the signed quote expires, so tab focus does not call the courier again before that.
+    { enabled: Boolean(request) && items.length > 0, retry: false, staleTime: QUOTE_FRESH_MS },
   );
   const [serviceId, setServiceId] = useState<number | null>(null);
   const result = quote.data;
@@ -37,7 +41,7 @@ export function ShippingQuote({ items, request, language, onChange }: { items: I
     if (!request) return onChange(null);
     const base = { deliveryType: request.deliveryType, ...(request.deliveryType === "address" ? { address: request.address } : { officeCode: request.officeCode }) };
     if (quote.isFetching || quote.isLoading) return onChange({ ...base, shippingInTotal: false, pending: true });
-    if (result?.status === "ok" && chosen) return onChange({ ...base, token: chosen.token, priceEur: chosen.priceEur, shippingInTotal: result.shippingInTotal, pending: false });
+    if (result?.status === "ok" && chosen) return onChange({ ...base, token: chosen.token, priceEur: chosen.priceEur, quotedAt: quote.dataUpdatedAt, shippingInTotal: result.shippingInTotal, pending: false });
     onChange({ ...base, shippingInTotal: false, pending: false });
     // onChange is a parent setter; its identity must not retrigger this.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -25,7 +25,7 @@ describe("atomic multi-item order request flow", () => {
     const cookieCss = fs.readFileSync(path.resolve(import.meta.dirname, "../client/src/components/cookieConsent.css"), "utf8");
     expect(checkout).toContain("setSubmitError(null)");
     expect(checkout).toContain('role="alert"');
-    expect(checkout).toContain("catch {");
+    expect(checkout).toContain("} catch (error) {");
     expect(cookieCss).toContain("pointer-events:none");
     expect(cookieCss).toContain(".cookie-consent-actions{display:flex");
   });
