@@ -3,6 +3,7 @@ import { ALL_PERMISSIONS, type Permission } from "../shared/permissions";
 import { publicProcedure, router } from "./_core/trpc";
 import {
   assignAccessRole,
+  createStaffAccount,
   deleteAccessRole,
   getStaffAccess,
   listAccessRoles,
@@ -10,6 +11,7 @@ import {
   publicStaffAccess,
   resetCustomerPassword,
   saveAccessRole,
+  setStaffUsername,
 } from "./accessControl";
 import { permissionProcedure } from "./permissionProcedures";
 
@@ -69,10 +71,32 @@ export const accessRouter = router({
     .input(
       z.object({
         customerId: z.number().int().positive(),
-        newPassword: z.string().min(12).max(256),
+        newPassword: z.string().min(1).max(256),
       })
     )
     .mutation(({ input, ctx }) =>
       resetCustomerPassword(ctx.staff, input.customerId, input.newPassword)
+    ),
+  createStaff: permissionProcedure("users.assign_roles")
+    .input(
+      z.object({
+        username: z.string().max(64),
+        firstName: z.string().trim().min(1).max(160),
+        lastName: z.string().trim().min(1).max(160),
+        email: z.string().trim().max(320),
+        password: z.string().min(1).max(256),
+        roleId: z.number().int().positive(),
+      })
+    )
+    .mutation(({ input, ctx }) => createStaffAccount(ctx.staff, input)),
+  setUsername: permissionProcedure("users.assign_roles")
+    .input(
+      z.object({
+        customerId: z.number().int().positive(),
+        username: z.string().max(64).nullable(),
+      })
+    )
+    .mutation(({ input, ctx }) =>
+      setStaffUsername(ctx.staff, input.customerId, input.username)
     ),
 });

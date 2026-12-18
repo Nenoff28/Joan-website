@@ -327,6 +327,23 @@
   font-weight: 700;
   gap: 0.35rem;
 }
+.aur-password-form small {
+  color: var(--aur-muted);
+  font-size: 0.66rem;
+  font-weight: 400;
+}
+.aur-dialog-select {
+  background: #fff;
+  border: 1px solid var(--aur-line);
+  font-size: 0.78rem;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.55rem;
+}
+.aur-dialog-select:focus {
+  border-color: var(--aur-red);
+  box-shadow: 0 0 0 3px rgba(215, 25, 32, 0.1);
+  outline: 0;
+}
 .aur-password-form .aur-feedback {
   margin: 0;
 }

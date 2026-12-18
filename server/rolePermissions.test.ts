@@ -34,6 +34,7 @@ const fixtures = vi.hoisted(() => {
     getCustomerIdentityFromRequest: vi.fn(),
     importLegacyCustomers: vi.fn(),
     loginCustomer: vi.fn(),
+    PASSWORD_MIN_LENGTH: 8,
     previewLegacyCustomerWorkbook: vi.fn(),
   };
   const catalogueService = {

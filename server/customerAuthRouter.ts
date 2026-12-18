@@ -3,6 +3,7 @@ import { z } from "zod";
 import { publicProcedure } from "./_core/trpc";
 import {
   assertCustomerAuthRateLimit,
+  PASSWORD_MIN_LENGTH,
   registerCustomerAccount,
 } from "./customerAccounts";
 import { getGoogleCustomerAuthStatus } from "./googleCustomerAuth";
@@ -12,7 +13,7 @@ const customerRegistrationInput = z.object({
   lastName: z.string().trim().min(1).max(160),
   email: z.string().trim().email().max(320),
   phone: z.string().trim().max(64).nullable().optional(),
-  password: z.string().min(12).max(256),
+  password: z.string().min(PASSWORD_MIN_LENGTH).max(256),
   acceptedTerms: z.literal(true),
 }).strict();
 

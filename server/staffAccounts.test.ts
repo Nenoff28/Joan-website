@@ -1,0 +1,102 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const getDbMock = vi.hoisted(() => vi.fn());
+vi.mock("./db", () => ({ getDb: getDbMock }));
+vi.mock("./_core/env", () => ({ ENV: { customerSessionSecret: "test-secret" } }));
+
+import { assignAccessRole, createStaffAccount, resetCustomerPassword, setStaffUsername, type StaffAccess } from "./accessControl";
+import { verifyCustomerPassword } from "./customerAccounts";
+
+/** Fake tx: each select().from().where().limit() resolves to the next queued rows; inserts/updates are recorded. */
+function fakeDb(selects: unknown[][], insertError?: Error) {
+  const inserts: Array<{ table: unknown; values: Record<string, unknown> }> = [];
+  const updates: Array<Record<string, unknown>> = [];
+  let ids = 100;
+  const tx = {
+    select: () => {
+      const chain = { from: () => chain, where: () => chain, limit: () => chain, for: () => chain, then: (resolve: (rows: unknown[]) => void) => resolve(selects.shift() ?? []) };
+      return chain;
+    },
+    insert: (table: unknown) => ({
+      values: async (values: Record<string, unknown>) => {
+        if (insertError && inserts.length === 0) throw insertError;
+        inserts.push({ table, values });
+        return [{ insertId: ++ids }];
+      },
+    }),
+    update: () => ({ set: (patch: Record<string, unknown>) => { updates.push(patch); return { where: async () => undefined }; } }),
+  };
+  getDbMock.mockResolvedValue({ transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) });
+  return { inserts, updates };
+}
+
+const actor = (permissions: string[]) =>
+  ({ user: { id: 1 }, id: 1, customerId: 1, canAccess: true, permissions, role: { id: 1, slug: "admin" } }) as unknown as StaffAccess;
+const admin = actor(["users.assign_roles", "users.manage_passwords", "orders.read"]);
+const staffRole = { id: 7, slug: "operator", name: "Оператор", permissionsJson: JSON.stringify(["orders.read"]) };
+const input = { username: " Ivan.P ", firstName: "Иван", lastName: "Петров", email: "Ivan@Example.com", password: "123", roleId: 7 };
+
+describe("staff accounts", () => {
+  beforeEach(() => getDbMock.mockReset());
+
+  it("createStaffAccount requires both permissions", async () => {
+    fakeDb([]);
+    await expect(createStaffAccount(actor(["users.assign_roles"]), input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(createStaffAccount(actor(["users.manage_passwords"]), input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("rejects an invalid username", async () => {
+    fakeDb([]);
+    await expect(createStaffAccount(admin, { ...input, username: "a@b" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("maps a duplicate email/username to CONFLICT", async () => {
+    fakeDb([[staffRole]], Object.assign(new Error("Failed query"), { cause: { code: "ER_DUP_ENTRY" } }));
+    await expect(createStaffAccount(admin, input)).rejects.toMatchObject({ code: "CONFLICT", message: "Имейлът или потребителското име вече се използват." });
+  });
+
+  it("creates profile, credential (short password) and staff user", async () => {
+    const { inserts, updates } = fakeDb([[staffRole]]);
+    await expect(createStaffAccount(admin, input)).resolves.toEqual({ success: true, customerId: 101 });
+    const [profile, credential, user, log] = inserts.map(i => i.values);
+    expect(profile).toMatchObject({ email: "ivan@example.com", username: "ivan.p", accountStatus: "active", accessRoleId: 7 });
+    expect(profile.emailVerifiedAt).toBeInstanceOf(Date);
+    expect(verifyCustomerPassword("123", credential.passwordHash as string)).toBe(true);
+    expect(user).toMatchObject({ openId: "joan-customer:101" });
+    expect(updates[0]).toEqual({ staffUserId: 103 });
+    expect(log).toMatchObject({ action: "customer.staff_created" });
+  });
+
+  it("refuses the customer role", async () => {
+    fakeDb([[{ ...staffRole, slug: "customer" }]]);
+    await expect(createStaffAccount(admin, input)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("setStaffUsername validates, clears with null, and refuses customer-role profiles", async () => {
+    fakeDb([]);
+    await expect(setStaffUsername(admin, 5, "x")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const { updates, inserts } = fakeDb([[{ id: 5, accessRoleId: 7, username: "old" }], [staffRole]]);
+    await setStaffUsername(admin, 5, null);
+    expect(updates[0]).toEqual({ username: null });
+    expect(inserts[0].values).toMatchObject({ action: "customer.username_changed" });
+    fakeDb([[{ id: 5, accessRoleId: null }]]);
+    await expect(setStaffUsername(admin, 5, "valid.name")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("refuses targets/roles with permissions the actor lacks", async () => {
+    const strong = { id: 8, slug: "boss", name: "Boss", permissionsJson: JSON.stringify(["orders.read", "roles.write"]) };
+    fakeDb([[{ id: 5, accessRoleId: 8, username: "old" }], [strong]]);
+    await expect(setStaffUsername(admin, 5, "valid.name")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    fakeDb([[{ id: 5, accessRoleId: 8 }], [strong]]);
+    await expect(resetCustomerPassword(admin, 5, "x")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    fakeDb([[strong]]);
+    await expect(createStaffAccount(admin, { ...input, roleId: 8 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("demotion to customer clears the username", async () => {
+    const customerRole = { id: 2, slug: "customer", name: "Клиент", permissionsJson: "[]" };
+    const { updates } = fakeDb([[customerRole], [{ id: 5, accessRoleId: 7, staffUserId: 9, accountStatus: "active", firstName: "A", lastName: "B" }], [staffRole]]);
+    await assignAccessRole(admin, 5, 2);
+    expect(updates[0]).toMatchObject({ accessRoleId: 2, username: null });
+  });
+});

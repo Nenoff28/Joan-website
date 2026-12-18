@@ -8,7 +8,7 @@ import { getHistoricalOrdersForCustomer } from "./legacyOrders";
 
 const CUSTOMER_SESSION_COOKIE = "__Host-joan_customer_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14;
-const PASSWORD_MIN_LENGTH = 12;
+export const PASSWORD_MIN_LENGTH = 8;
 const PASSWORD_SCRYPT_COST = 16_384;
 const PASSWORD_SCRYPT_BLOCK_SIZE = 8;
 const PASSWORD_SCRYPT_PARALLELIZATION = 1;
@@ -37,8 +37,15 @@ export function normalizeCustomerEmail(value: unknown) {
 }
 
 
+/** Staff username: 3-40 chars of a-z 0-9 . _ - (first must be a letter or digit) after trim + lower-case; null when invalid (never contains "@"). */
+export function normalizeStaffUsername(value: unknown): string | null {
+  const username = normalizedText(value, 64).toLocaleLowerCase("en-US");
+  return /^[a-z0-9][a-z0-9._-]{2,39}$/.test(username) ? username : null;
+}
+
+/** Length rules live at the entry points (registration, admin forms); only an empty password is refused here. */
 export function hashCustomerPassword(password: string) {
-  if (password.length < PASSWORD_MIN_LENGTH) throw new Error(`Паролата трябва да е поне ${PASSWORD_MIN_LENGTH} символа.`);
+  if (!password) throw new Error("Паролата не може да е празна.");
   const salt = randomBytes(16).toString("base64url");
   const derived = scryptSync(password, salt, PASSWORD_SCRYPT_KEY_LENGTH, { N: PASSWORD_SCRYPT_COST, r: PASSWORD_SCRYPT_BLOCK_SIZE, p: PASSWORD_SCRYPT_PARALLELIZATION, maxmem: 64 * 1024 * 1024 }).toString("base64url");
   return `scrypt-v1$${PASSWORD_SCRYPT_COST}$${PASSWORD_SCRYPT_BLOCK_SIZE}$${PASSWORD_SCRYPT_PARALLELIZATION}$${salt}$${derived}`;
@@ -212,10 +219,13 @@ export function validateCustomerRegistrationInput(input: CustomerRegistrationInp
   return { firstName, lastName, email, phone };
 }
 
-function isDuplicateDatabaseError(error: unknown) {
-  const code = typeof error === "object" && error !== null && "code" in error ? String((error as { code?: unknown }).code) : "";
-  const message = error instanceof Error ? error.message.toLowerCase() : "";
-  return code === "ER_DUP_ENTRY" || message.includes("duplicate") || message.includes("unique");
+export function isDuplicateDatabaseError(error: unknown, depth = 0): boolean {
+  const e = typeof error === "object" && error !== null ? (error as { code?: unknown; errno?: unknown }) : {};
+  // Never match on the message: drizzle's message embeds user input.
+  if (e.code === "ER_DUP_ENTRY" || e.errno === 1062) return true;
+  // drizzle wraps the driver error: the mysql2 error lives in `cause`.
+  const cause = typeof error === "object" && error !== null ? (error as { cause?: unknown }).cause : undefined;
+  return depth < 3 && cause != null && isDuplicateDatabaseError(cause, depth + 1);
 }
 
 /** Creates a first-party customer profile; role fields are intentionally not accepted from clients. */
@@ -258,10 +268,13 @@ export async function registerCustomerAccount(input: CustomerRegistrationInput, 
   }
 }
 
-export async function loginCustomer(emailInput: string, password: string, response: { cookie: (name: string, value: string, options: Record<string, unknown>) => void }) {
+/** `identifier` is an email (contains "@") or a staff username. */
+export async function loginCustomer(identifier: string, password: string, response: { cookie: (name: string, value: string, options: Record<string, unknown>) => void }) {
   const db = await requiredDb();
-  const email = normalizedEmail(emailInput);
-  const [row] = await db.select({ profile: customerProfiles, credential: customerCredentials }).from(customerProfiles).innerJoin(customerCredentials, eq(customerCredentials.customerId, customerProfiles.id)).where(eq(customerProfiles.email, email)).limit(1);
+  const normalized = normalizedEmail(identifier);
+  const username = normalized.includes("@") ? null : normalizeStaffUsername(normalized);
+  if (!normalized.includes("@") && !username) throw new Error("Невалиден имейл или парола.");
+  const [row] = await db.select({ profile: customerProfiles, credential: customerCredentials }).from(customerProfiles).innerJoin(customerCredentials, eq(customerCredentials.customerId, customerProfiles.id)).where(username ? eq(customerProfiles.username, username) : eq(customerProfiles.email, normalized)).limit(1);
   if (!row || row.profile.accountStatus !== "active" || !row.credential.passwordHash) throw new Error("Невалиден имейл или парола.");
   if (row.credential.lockedUntil && row.credential.lockedUntil > new Date()) throw new Error("Входът е временно заключен. Опитайте отново по-късно.");
   if (!verifyCustomerPassword(password, row.credential.passwordHash)) {

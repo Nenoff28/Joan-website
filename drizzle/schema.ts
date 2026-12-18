@@ -30,6 +30,7 @@ export const customerProfiles = mysqlTable("customer_profiles", {
   id: int("id").autoincrement().primaryKey(),
   legacyCustomerId: int("legacyCustomerId").unique(),
   email: varchar("email", { length: 320 }).notNull().unique(),
+  username: varchar("username", { length: 40 }).unique(),
   firstName: varchar("firstName", { length: 160 }).notNull(),
   lastName: varchar("lastName", { length: 160 }).notNull(),
   phone: varchar("phone", { length: 64 }),

@@ -14,7 +14,7 @@ import {
   type Permission,
 } from "../shared/permissions";
 import type { TrpcContext } from "./_core/context";
-import { getCustomerIdentityFromRequest, hashCustomerPassword } from "./customerAccounts";
+import { getCustomerIdentityFromRequest, hashCustomerPassword, isDuplicateDatabaseError, normalizeCustomerEmail, normalizeStaffUsername } from "./customerAccounts";
 import { getDb } from "./db";
 
 export type StaffAccess = {
@@ -125,7 +125,8 @@ export async function listAccessUsers(search: string, page: number) {
     ? or(
         like(customerProfiles.email, `%${query}%`),
         like(customerProfiles.firstName, `%${query}%`),
-        like(customerProfiles.lastName, `%${query}%`)
+        like(customerProfiles.lastName, `%${query}%`),
+        like(customerProfiles.username, `%${query}%`)
       )
     : undefined;
   const pageSize = 25;
@@ -137,6 +138,7 @@ export async function listAccessUsers(search: string, page: number) {
         email: customerProfiles.email,
         firstName: customerProfiles.firstName,
         lastName: customerProfiles.lastName,
+        username: customerProfiles.username,
         phone: customerProfiles.phone,
         accountStatus: customerProfiles.accountStatus,
         roleId: customerProfiles.accessRoleId,
@@ -395,7 +397,7 @@ export async function assignAccessRole(
     }
     await tx
       .update(customerProfiles)
-      .set({ accessRoleId: roleId, staffUserId })
+      .set({ accessRoleId: roleId, staffUserId, ...(role.slug === "customer" ? { username: null } : {}) })
       .where(eq(customerProfiles.id, customerId));
     // Rights are resolved from the DB on every request; revoking a role does not trust stale JWT claims.
     await tx
@@ -428,13 +430,17 @@ export async function resetCustomerPassword(
 
   return db.transaction(async tx => {
     const [profile] = await tx
-      .select({ id: customerProfiles.id, email: customerProfiles.email, firstName: customerProfiles.firstName, lastName: customerProfiles.lastName })
+      .select({ id: customerProfiles.id, email: customerProfiles.email, firstName: customerProfiles.firstName, lastName: customerProfiles.lastName, accessRoleId: customerProfiles.accessRoleId })
       .from(customerProfiles)
       .where(eq(customerProfiles.id, customerId))
       .limit(1)
       .for("update");
     if (!profile)
       throw new TRPCError({ code: "NOT_FOUND", message: "Профилът не е намерен." });
+    if (profile.accessRoleId) {
+      const [role] = await tx.select().from(accessRoles).where(eq(accessRoles.id, profile.accessRoleId)).limit(1);
+      if (role) assertDelegation(actor, parsePermissions(role.permissionsJson));
+    }
 
     const [credential] = await tx
       .select({ id: customerCredentials.id, sessionVersion: customerCredentials.sessionVersion })
@@ -468,4 +474,95 @@ export async function resetCustomerPassword(
     });
     return { success: true as const };
   });
+}
+
+const INVALID_USERNAME = "Невалидно потребителско име: 3–40 символа, само латински букви, цифри, точка, долна черта и тире; започва с буква или цифра.";
+const DUPLICATE_STAFF = "Имейлът или потребителското име вече се използват.";
+
+/** Admin-set password: no minimum length (only non-empty), unlike self-set passwords. */
+export async function createStaffAccount(
+  actor: StaffAccess,
+  input: { username: string; firstName: string; lastName: string; email: string; password: string; roleId: number }
+) {
+  assertPermission(actor, "users.assign_roles");
+  assertPermission(actor, "users.manage_passwords");
+  const username = normalizeStaffUsername(input.username);
+  if (!username) throw new TRPCError({ code: "BAD_REQUEST", message: INVALID_USERNAME });
+  const email = normalizeCustomerEmail(input.email);
+  const firstName = input.firstName.trim();
+  const lastName = input.lastName.trim();
+  if (!email.includes("@") || !firstName || !lastName || firstName.length > 160 || lastName.length > 160)
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Невалидни имейл или име." });
+  const passwordHash = hashCustomerPassword(input.password);
+  const db = await database();
+  try {
+    return await db.transaction(async tx => {
+      const [role] = await tx.select().from(accessRoles).where(eq(accessRoles.id, input.roleId)).limit(1).for("update");
+      if (!role) throw new TRPCError({ code: "NOT_FOUND", message: "Ролята не е намерена." });
+      if (role.slug === "customer")
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Изберете служебна роля." });
+      assertDelegation(actor, parsePermissions(role.permissionsJson));
+      const now = new Date();
+      const profileResult = await tx.insert(customerProfiles).values({
+        email, username, firstName, lastName,
+        accessRoleId: role.id,
+        accountStatus: "active",
+        activatedAt: now,
+        emailVerifiedAt: now,
+      });
+      const customerId = Number(profileResult[0].insertId);
+      await tx.insert(customerCredentials).values({ customerId, passwordHash, passwordSetAt: now });
+      const userResult = await tx.insert(users).values({
+        openId: `joan-customer:${customerId}`,
+        name: `${firstName} ${lastName}`.trim(),
+        email,
+        loginMethod: "joan-customer",
+        role: "user",
+      });
+      await tx.update(customerProfiles).set({ staffUserId: Number(userResult[0].insertId) }).where(eq(customerProfiles.id, customerId));
+      await tx.insert(adminActivities).values({
+        adminUserId: actor.id,
+        action: "customer.staff_created",
+        entityType: "customer_profile",
+        entityId: customerId,
+        metadataJson: JSON.stringify({ email, username, roleId: role.id, roleName: role.name, actorCustomerId: actor.customerId }),
+      });
+      return { success: true as const, customerId };
+    });
+  } catch (error) {
+    if (isDuplicateDatabaseError(error)) throw new TRPCError({ code: "CONFLICT", message: DUPLICATE_STAFF });
+    throw error;
+  }
+}
+
+/** `username` null clears it. Self-change is allowed: it does not change rights. */
+export async function setStaffUsername(actor: StaffAccess, customerId: number, username: string | null) {
+  assertPermission(actor, "users.assign_roles");
+  const normalized = username === null ? null : normalizeStaffUsername(username);
+  if (username !== null && !normalized) throw new TRPCError({ code: "BAD_REQUEST", message: INVALID_USERNAME });
+  const db = await database();
+  try {
+    return await db.transaction(async tx => {
+      const [profile] = await tx.select().from(customerProfiles).where(eq(customerProfiles.id, customerId)).limit(1).for("update");
+      if (!profile) throw new TRPCError({ code: "NOT_FOUND", message: "Профилът не е намерен." });
+      const [role] = profile.accessRoleId
+        ? await tx.select().from(accessRoles).where(eq(accessRoles.id, profile.accessRoleId)).limit(1)
+        : [];
+      if (!role || role.slug === "customer")
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Потребителско име може да има само профил със служебна роля." });
+      assertDelegation(actor, parsePermissions(role.permissionsJson));
+      await tx.update(customerProfiles).set({ username: normalized }).where(eq(customerProfiles.id, customerId));
+      await tx.insert(adminActivities).values({
+        adminUserId: actor.id,
+        action: "customer.username_changed",
+        entityType: "customer_profile",
+        entityId: customerId,
+        metadataJson: JSON.stringify({ previousUsername: profile.username, username: normalized, actorCustomerId: actor.customerId }),
+      });
+      return { success: true as const };
+    });
+  } catch (error) {
+    if (isDuplicateDatabaseError(error)) throw new TRPCError({ code: "CONFLICT", message: DUPLICATE_STAFF });
+    throw error;
+  }
 }

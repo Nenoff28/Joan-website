@@ -56,6 +56,7 @@ import "./adminUsersRoles.css";
 type UserRecord = {
   id: number;
   email: string;
+  username: string | null;
   firstName: string;
   lastName: string;
   phone: string | null;
@@ -81,6 +82,24 @@ type RoleDraft = {
   name: string;
   description: string;
   permissions: Permission[];
+};
+
+type NewStaffDraft = {
+  username: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  password: string;
+  roleId: string;
+};
+
+const emptyStaff: NewStaffDraft = {
+  username: "",
+  firstName: "",
+  lastName: "",
+  email: "",
+  password: "",
+  roleId: "",
 };
 
 type PendingGrant = {
@@ -184,6 +203,7 @@ function UserAccessTable({
   onRoleDraftChange,
   onSaveRole,
   onResetPassword,
+  onEditUsername,
   resettingUserId,
 }: {
   users: UserRecord[];
@@ -195,6 +215,7 @@ function UserAccessTable({
   onRoleDraftChange: (customerId: number, value: string) => void;
   onSaveRole: (user: UserRecord) => void;
   onResetPassword: (user: UserRecord) => void;
+  onEditUsername: (user: UserRecord) => void;
   resettingUserId: number | null;
 }) {
   return (
@@ -226,7 +247,10 @@ function UserAccessTable({
                   </span>
                   <span>
                     <strong>{displayUserName(user)}</strong>
-                    <small>Клиент #{user.id}</small>
+                    <small>
+                      Клиент #{user.id}
+                      {user.username ? ` · @${user.username}` : ""}
+                    </small>
                   </span>
                 </div>
               </TableCell>
@@ -296,6 +320,17 @@ function UserAccessTable({
                       Запази
                     </Button>
                   )}
+                  {canAssign && user.roleSlug && user.roleSlug !== "customer" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onEditUsername(user)}
+                    >
+                      <Edit3 size={14} aria-hidden="true" />
+                      Потр. име
+                    </Button>
+                  )}
                   {canResetPassword && (
                     <Button
                       type="button"
@@ -344,6 +379,11 @@ export default function AdminUsersRoles() {
   const [newPassword, setNewPassword] = useState("");
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [newStaff, setNewStaff] = useState<NewStaffDraft | null>(null);
+  const [newStaffError, setNewStaffError] = useState<string | null>(null);
+  const [usernameUser, setUsernameUser] = useState<UserRecord | null>(null);
+  const [usernameDraft, setUsernameDraft] = useState("");
+  const [usernameError, setUsernameError] = useState<string | null>(null);
 
   const staffQuery = trpc.staff.me.useQuery();
   const staff = staffQuery.data;
@@ -354,6 +394,7 @@ export default function AdminUsersRoles() {
     canAccess && hasPermission(permissions, "users.assign_roles");
   const canManagePasswords =
     canAccess && hasPermission(permissions, "users.manage_passwords");
+  const canCreateStaff = canAssignRoles && canManagePasswords;
   const canListRoles = canAccess && hasPermission(permissions, "roles.read");
   const canWriteRoles = canAccess && hasPermission(permissions, "roles.write");
 
@@ -389,6 +430,8 @@ export default function AdminUsersRoles() {
 
   const assignRole = trpc.access.assignRole.useMutation();
   const resetPassword = trpc.access.resetPassword.useMutation();
+  const createStaff = trpc.access.createStaff.useMutation();
+  const setUsername = trpc.access.setUsername.useMutation();
   const saveRole = trpc.access.saveRole.useMutation();
   const deleteRole = trpc.access.deleteRole.useMutation();
 
@@ -458,8 +501,8 @@ export default function AdminUsersRoles() {
 
   function saveNewPassword() {
     if (!passwordUser || !canManagePasswords) return;
-    if (newPassword.length < 12) {
-      setPasswordError("Новата парола трябва да е поне 12 символа.");
+    if (!newPassword) {
+      setPasswordError("Въведете нова парола.");
       return;
     }
     if (newPassword !== passwordConfirmation) {
@@ -478,6 +521,80 @@ export default function AdminUsersRoles() {
           setPasswordError(error.message);
           toast.error(error.message || "Паролата не можа да бъде променена.");
         },
+      }
+    );
+  }
+
+  function updateStaff(field: keyof NewStaffDraft, value: string) {
+    setNewStaff(current => (current ? { ...current, [field]: value } : current));
+  }
+
+  function closeNewStaff() {
+    if (createStaff.isPending) return;
+    setNewStaff(null);
+    setNewStaffError(null);
+  }
+
+  function saveNewStaff() {
+    if (!newStaff || !canCreateStaff) return;
+    const roleId = Number(newStaff.roleId);
+    if (
+      !newStaff.username.trim() ||
+      !newStaff.firstName.trim() ||
+      !newStaff.lastName.trim() ||
+      !newStaff.email.trim() ||
+      !newStaff.password ||
+      !Number.isInteger(roleId) ||
+      roleId < 1
+    ) {
+      setNewStaffError("Попълнете всички полета и изберете роля.");
+      return;
+    }
+    setNewStaffError(null);
+    createStaff.mutate(
+      {
+        username: newStaff.username.trim(),
+        firstName: newStaff.firstName.trim(),
+        lastName: newStaff.lastName.trim(),
+        email: newStaff.email.trim(),
+        password: newStaff.password,
+        roleId,
+      },
+      {
+        onSuccess: async () => {
+          setNewStaff(null);
+          await invalidateAccess();
+          toast.success("Служителят е създаден.");
+        },
+        onError: error => setNewStaffError(error.message),
+      }
+    );
+  }
+
+  function openUsernameEditor(user: UserRecord) {
+    setUsernameError(null);
+    setUsernameDraft(user.username ?? "");
+    setUsernameUser(user);
+  }
+
+  function closeUsernameEditor() {
+    if (setUsername.isPending) return;
+    setUsernameUser(null);
+    setUsernameError(null);
+  }
+
+  function saveUsername() {
+    if (!usernameUser) return;
+    setUsernameError(null);
+    setUsername.mutate(
+      { customerId: usernameUser.id, username: usernameDraft.trim() || null },
+      {
+        onSuccess: async () => {
+          setUsernameUser(null);
+          await invalidateAccess();
+          toast.success("Потребителското име е запазено.");
+        },
+        onError: error => setUsernameError(error.message),
       }
     );
   }
@@ -627,10 +744,25 @@ export default function AdminUsersRoles() {
                   първо да се активират, за да получат служебен достъп.
                 </CardDescription>
               </div>
-              <Badge className="aur-count-badge">
-                <UsersRound size={13} aria-hidden="true" />
-                {totalUsers} профила
-              </Badge>
+              <div className="aur-user-actions">
+                {canCreateStaff && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setNewStaffError(null);
+                      setNewStaff(emptyStaff);
+                    }}
+                  >
+                    <Plus size={15} aria-hidden="true" />
+                    Нов служител
+                  </Button>
+                )}
+                <Badge className="aur-count-badge">
+                  <UsersRound size={13} aria-hidden="true" />
+                  {totalUsers} профила
+                </Badge>
+              </div>
             </CardHeader>
             <CardContent className="aur-card-content">
               {!canListUsers ? (
@@ -684,6 +816,7 @@ export default function AdminUsersRoles() {
                         onRoleDraftChange={setUserRoleDraft}
                         onSaveRole={requestAssignment}
                         onResetPassword={openPasswordEditor}
+                        onEditUsername={openUsernameEditor}
                         resettingUserId={resetPassword.isPending ? passwordUser?.id ?? null : null}
                       />
                     )}
@@ -993,6 +1126,148 @@ export default function AdminUsersRoles() {
       )}
 
       <AlertDialog
+        open={newStaff !== null}
+        onOpenChange={open => {
+          if (!open) closeNewStaff();
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Нов служител</AlertDialogTitle>
+            <AlertDialogDescription>
+              Създава служебен профил с потребителско име и парола, зададена от
+              вас. Служителят влиза с потребителското име или имейла.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {newStaff && (
+            <div className="aur-password-form">
+              <label>
+                Потребителско име
+                <Input
+                  autoComplete="off"
+                  value={newStaff.username}
+                  onChange={event =>
+                    updateStaff("username", event.target.value.toLowerCase())
+                  }
+                />
+                <small>
+                  3–40 знака: малки латински букви, цифри, „.“, „_“ и „-“; започва с буква или цифра.
+                </small>
+              </label>
+              <label>
+                Име
+                <Input
+                  value={newStaff.firstName}
+                  onChange={event => updateStaff("firstName", event.target.value)}
+                />
+              </label>
+              <label>
+                Фамилия
+                <Input
+                  value={newStaff.lastName}
+                  onChange={event => updateStaff("lastName", event.target.value)}
+                />
+              </label>
+              <label>
+                Имейл
+                <Input
+                  type="email"
+                  autoComplete="off"
+                  value={newStaff.email}
+                  onChange={event => updateStaff("email", event.target.value)}
+                />
+              </label>
+              <label>
+                Парола
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  value={newStaff.password}
+                  onChange={event => updateStaff("password", event.target.value)}
+                />
+              </label>
+              <label>
+                Роля
+                <select
+                  className="aur-dialog-select"
+                  value={newStaff.roleId}
+                  onChange={event => updateStaff("roleId", event.target.value)}
+                >
+                  <option value="" disabled>
+                    Изберете роля
+                  </option>
+                  {roles
+                    .filter(role => role.slug !== "customer")
+                    .map(role => (
+                      <option key={role.id} value={role.id}>
+                        {role.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              {newStaffError && <ErrorMessage text={newStaffError} />}
+            </div>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={createStaff.isPending}>Отказ</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={createStaff.isPending}
+              onClick={event => {
+                event.preventDefault();
+                saveNewStaff();
+              }}
+            >
+              {createStaff.isPending ? "Записване…" : "Създай служителя"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={usernameUser !== null}
+        onOpenChange={open => {
+          if (!open) closeUsernameEditor();
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Потребителско име</AlertDialogTitle>
+            <AlertDialogDescription>
+              Потребителско име за{" "}
+              {usernameUser ? displayUserName(usernameUser) : "служителя"}.
+              Оставете празно, за да го премахнете.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="aur-password-form">
+            <label>
+              Потребителско име
+              <Input
+                autoComplete="off"
+                value={usernameDraft}
+                onChange={event => setUsernameDraft(event.target.value.toLowerCase())}
+              />
+              <small>
+                3–40 знака: малки латински букви, цифри, „.“, „_“ и „-“; започва с буква или цифра.
+              </small>
+            </label>
+            {usernameError && <ErrorMessage text={usernameError} />}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={setUsername.isPending}>Отказ</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={setUsername.isPending}
+              onClick={event => {
+                event.preventDefault();
+                saveUsername();
+              }}
+            >
+              {setUsername.isPending ? "Записване…" : "Запази"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
         open={passwordUser !== null}
         onOpenChange={open => {
           if (!open) closePasswordEditor();
@@ -1013,7 +1288,6 @@ export default function AdminUsersRoles() {
                 type="password"
                 autoComplete="new-password"
                 value={newPassword}
-                placeholder="Минимум 12 символа"
                 onChange={event => setNewPassword(event.target.value)}
               />
             </label>
