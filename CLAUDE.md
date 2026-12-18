@@ -23,6 +23,8 @@ Target flow: **Request → inspect → plan if needed → local edit → verify 
 
 **Courier integrations (Speedy, Econt, Zeron)** are developed directly in this main checkout, not in separate Git worktrees. Test vs real is decided only by environment variables (`INTEGRATIONS_ENV`, `SPEEDY_*`, `ECONT_*`, `ZERON_*`; names in `.env.example`, procedure in `docs/integrations/ENVIRONMENT.md`). Credentials live only in ignored `.env*` files and on the hosting, never in Git or `VITE_*`/client code. Real credentials are configured only at hosting time, when the owner says the site is ready.
 
+**Single working setup (standing rule):** work only in the main folder `C:\Users\user\Desktop\redisgn\Joan-website`, on the `main` branch, with the site on `http://localhost:3000` and database `joan_local`. No extra worktrees, parallel copies, feature-branch checkouts, or long-running servers on other ports. The isolated test config `joan-integration-test` (port 3200, `joan_integrations_test`) exists only for short automated runs; never leave it running.
+
 ## First-session repository takeover
 
 Before major changes, perform a read-only discovery pass:

@@ -2,7 +2,7 @@
 
 ## Mission and scope
 
-You are maintaining an existing commercial e-commerce application originally developed in Manus, with a catalog of more than 10,000 products. **Continue the existing project; do not rebuild it.** Preserve its functionality, design conventions, data, integrations, and URLs unless the user explicitly approves changes.
+You are maintaining an existing commercial e-commerce application originally developed in Manus, with a catalog of more than 10,000 products. Manus and Netlify are no longer used: all work happens locally, and the site moves to SuperHosting only when the owner says it is ready. **Continue the existing project; do not rebuild it.** Preserve its functionality, design conventions, data, integrations, and URLs unless the user explicitly approves changes.
 
 This repository is the source of truth for implementation details. **Do not assume** the stack, backend, database, hosting, deployment, catalog storage, or payment integration. Verify them in code and configuration. A Git repository may not contain the production database, uploaded assets, environment variables, or all Manus-managed resources.
 
@@ -21,6 +21,10 @@ Communicate with the user in **Bulgarian**. Keep filenames, commands, code, and 
 
 Target flow: **Request → inspect → plan if needed → local edit → verify → user review → explicit approval → commit/push if requested.**
 
+**Single working setup (standing rule):** work only in the main folder `C:\Users\user\Desktop\redisgn\Joan-website`, on the `main` branch, with the site on `http://localhost:3000` and database `joan_local`. No extra worktrees, parallel copies, feature-branch checkouts, or long-running servers on other ports. The isolated test config `joan-integration-test` (port 3200, `joan_integrations_test`) exists only for short automated runs; never leave it running.
+
+**Courier integrations (Speedy, Econt, Zeron)** are developed directly in this main checkout. Test vs real is decided only by environment variables (`INTEGRATIONS_ENV`, `SPEEDY_*`, `ECONT_*`, `ZERON_*`; names in `.env.example`, procedure in `docs/integrations/ENVIRONMENT.md`). Credentials live only in ignored `.env*` files and on the hosting, never in Git or client code.
+
 ## First-session repository takeover
 
 Before major changes, perform a read-only discovery pass:
@@ -28,7 +32,7 @@ Before major changes, perform a read-only discovery pass:
 - Confirm language/framework, package manager, build scripts, runtime requirements, routing, frontend/backend boundaries, and architecture.
 - Identify product storage, catalog ingestion, SKUs, categories, prices, stock, media, and search/filter/pagination behavior.
 - Trace cart, checkout, authentication, authorization, admin functionality, and integrations where present.
-- Identify SEO implementation, deployment config, tests, CI, secrets handling, and any missing Manus-managed components.
+- Identify SEO implementation, deployment config, tests, CI, secrets handling, and any remaining dependency on former Manus or Netlify services.
 - Check whether local development can use **isolated test data**. Never assume that localhost means database/API operations are safe.
 - Identify installed plugins and tools from their **actual manifests/instructions**.
 - Distinguish **verified**, **unverified**, **missing**, and **broken** features. Do not claim to have inspected unavailable services or data.
