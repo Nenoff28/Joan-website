@@ -12,6 +12,7 @@ import { isSpecList, parseFeatures, specDumpReason, validateGenerated, type Gene
 
 const ROOT = process.cwd(), WORK = path.join(ROOT, ".catalog-work");
 const apply = process.argv.includes("--apply");
+if (apply && process.env.JOAN_HUMAN_MASS_UPDATE !== "1") { console.error("Масов запис без coord билети е забранен за агенти. Само човек: JOAN_HUMAN_MASS_UPDATE=1."); process.exit(2); }
 const SEO = process.argv.includes("--field") && process.argv[process.argv.indexOf("--field") + 1] === "seo_description";
 const COL = SEO ? "legacyMetaDescriptionBg" : "description", AICOL = SEO ? "aiSeoDescription" : "aiDescription", BKCOL = SEO ? "seoDescription" : "description", GENF = SEO ? "seo_description" : "description";
 // --ids <file.json>: explicit list of product ids (e.g. reviewed "no sentence" candidates) instead of the spec-list detectors

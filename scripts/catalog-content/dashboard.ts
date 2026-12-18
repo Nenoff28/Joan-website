@@ -8,6 +8,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import mysql from "mysql2/promise";
+import { Coord } from "./coord";
 import { currentActivity, readEvents } from "./events";
 import { currentCatalog } from "./current-catalog";
 import type { CategoryRow, ProductRow } from "./rules";
@@ -174,6 +175,11 @@ http.createServer(async (req, res) => {
       json(res, code, v); return;
     }
     if (req.method !== "GET") { res.writeHead(405).end("method not allowed"); return; }
+    if (u.pathname === "/api/coord") { // read-only view of the shared queue (coord.db): agents, task states, work per agent
+      const dbf = path.join(WORK, "coord.db");
+      if (!fs.existsSync(dbf)) { json(res, 200, { tasks: {}, agents: [], byAgent: [], inbox: 0 }); return; }
+      const co = new Coord(dbf); try { const now = Date.now(); json(res, 200, { tasks: co.status(), agents: co.agents().map(a => ({ ...a, idleSec: Math.round((now - a.last_seen) / 1000) })), byAgent: co.byAgent() }); } finally { co.close(); } return;
+    }
     if (u.pathname === "/api/data") { const { _state, _all, ...sn } = await cached(); json(res, 200, { ...sn, products: sn.products.slice(-100), manualDryRun: process.env.CATALOG_MANUAL_DRYRUN === "1" }); return; }
     if (u.pathname === "/api/list") { const g = (k: string) => u.searchParams.get(k) ?? undefined; json(res, 200, listItems((await index()).all, { tab: g("tab"), q: g("q"), category: g("category"), batch: g("batch"), reason: g("reason"), conf: g("conf"), sort: g("sort"), page: Number(g("page")) || 1, size: Number(g("size")) || 50, requeue: g("requeue") === "1" }, true)); return; }
     if (u.pathname === "/api/product") { const d = await detail(Number(u.searchParams.get("id"))); json(res, d ? 200 : 404, d ?? { error: "няма такъв продукт" }); return; }

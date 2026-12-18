@@ -98,7 +98,18 @@ describe("generated content validation", () => {
   it("rejects catalogue/category meta-text and unsupported 'серия'", () => {
     const errors = validateGenerated({ ...gen, description: gen.description + " Предлага се в категория ръчни инструменти от серията DECOREX." }, src).errors.join();
     expect(errors).toContain("каталога/категорията");
-    expect(errors).toContain("серия");
+    expect(validateGenerated({ ...gen, description: gen.description + " От серията DECOREX." }, src).warnings.join()).toContain("серия"); // non-essential: warning only
+  });
+  it("relaxed v2: a name/description size conflict only blocks the disputed size; short descriptions are fine", () => {
+    const conflicted = { ...src, name: "Ренде 250х40 мм", description: "Ренде 300х60 мм с дървен корпус." };
+    const ok = validateGenerated({ ...gen, description: "Ренде с дървен корпус.", seo_title: "Ренде с дървен корпус", seo_description: "Ренде с дървен корпус", keywords: "ренде" , features: [] }, conflicted);
+    expect(ok.errors.join()).not.toMatch(/спорен размер|под 10|под 25/);
+    expect(validateGenerated({ ...gen, description: "Ренде 250х40 мм с дървен корпус." }, conflicted).errors.join()).toContain("спорен размер");
+  });
+  it("v2: a short description from the name alone is a warning; a bare copy of the name is an error", () => {
+    const r = validateGenerated({ ...gen, description: "Ренде за гипсокартон, алуминиево.", features: [] }, src);
+    expect(r.errors.join()).not.toContain("извън името");
+    expect(validateGenerated({ ...gen, description: src.name }, src).errors.join()).toContain("копие на името");
   });
   it("rejects meaningless features, buyer advice and commercial text", () => {
     const errors = validateGenerated({ ...gen, features: ["Характеристика: алуминиева", "Дръжка: Дръжка", "Размери: 250 х 40 мм", "Размери: 250 х 40 мм"], description: gen.description + " Проверете размера преди поръчка. Цената е изгодна." }, src).errors.join();

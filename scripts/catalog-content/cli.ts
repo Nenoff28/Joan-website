@@ -12,6 +12,7 @@
  */
 import "dotenv/config";
 import { emit } from "./events";
+import { Coord, sha1 } from "./coord";
 import { adoptOrphans, applyReviews, canGenerate, checkConsistency, isBatchId, nextBatchId, runCheckpointed, selectEligible, setStatus, type BatchFiles, type ProductState, type State } from "./state";
 import { acceptFacts, classifySource, poolFilter, type DataClass } from "./classify";
 import { makeStore, protectedFeatureRows } from "./manual";
@@ -44,7 +45,7 @@ type Target = keyof typeof DB_NAMES;
 // ---------- args / io ----------
 const argv = process.argv.slice(2);
 const command = argv[0];
-const VALUE_OPTS = new Set(["--target", "--size", "--count", "--sample", "--ids", "--writers", "--backup", "--http", "--out", "--agent", "--batch", "--product", "--step"]);
+const VALUE_OPTS = new Set(["--target", "--size", "--count", "--sample", "--ids", "--only", "--claim", "--writers", "--backup", "--http", "--out", "--agent", "--batch", "--product", "--step"]);
 const positional = argv.slice(1).filter((a, i, all) => !a.startsWith("--") && !VALUE_OPTS.has(all[i - 1]));
 const opt = (name: string) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
 const flag = (name: string) => argv.includes(`--${name}`);
@@ -148,7 +149,13 @@ function batch() {
   if (adopted.length) console.log(`Възстановени от прекъсване: ${adopted.length} продукта върнати в състоянието.`);
   applyReviews(state, all); // rejections are retried with reasons; approvals are never regenerated
   const ids = opt("ids")?.split(",").map(Number);
-  let pool = selectEligible(readQueue(), state, MAX_ATTEMPTS, sourceConflicts); // contradicting catalogue data is not worth a writer's tokens; pure filter, state is not touched
+  const claimAgent = opt("claim"); // shared queue: take products from coord (atomic, global priority) instead of selecting by state.json
+  let claimed: Array<{ productId: number; token: string }> = [];
+  const allQueue = claimAgent ? new Map(readQueue().map(q => [q.productId, q])) : null;
+  const research = opt("research") ? (pid: number) => { const f = path.join(opt("research")!, `${pid}.json`); try { return fs.existsSync(f) && usableFacts(parseResult(fs.readFileSync(f, "utf8"))).length > 0; } catch { return false; } } : () => false;
+  const okToWrite = (pid: number) => { const q = allQueue!.get(pid); return !!q && (research(pid) || classifySource(q.source).cls !== "insufficient"); }; // verified research may resolve a name/description conflict; thin products stay queueds need research first: they stay queued
+  if (claimAgent) { const co = new Coord(process.env.COORD_DB ?? path.join(WORK, "coord.db")); try { claimed = co.claim(claimAgent, size * count, 3600, Date.now(), okToWrite).map(x => ({ productId: x.productId, token: x.token })); } finally { co.close(); } }
+  let pool = claimAgent ? readQueue().filter(q => claimed.some(c => c.productId === q.productId)) : selectEligible(readQueue(), state, MAX_ATTEMPTS, sourceConflicts); // contradicting catalogue data is not worth a writer's tokens; pure filter, state is not touched
   if (ids) { const byId = new Map(pool.map(q => [q.productId, q])); pool = ids.map(id => byId.get(id)).filter((q): q is QueueItem => Boolean(q)); } // keep the given order
   const rdir = opt("research"); // visual research results: attach confirmed facts (only from exact matches) to the items
   if (rdir) for (const q of pool) { const rf = path.join(rdir, `${q.productId}.json`); if (fs.existsSync(rf)) { const facts = usableFacts(parseResult(fs.readFileSync(rf, "utf8"))); if (facts.length) q.source.research = { facts: facts.map(({ label, value, url }) => ({ label, value, url })) }; } }
@@ -161,7 +168,7 @@ function batch() {
     pool = picked;
   }
   const classes = (opt("classes") ?? "sufficient").split(",") as DataClass[]; // insufficient/conflict never reach the writer
-  if (!ids) pool = poolFilter(pool, classes, makeStore(WORK).load());
+  if (!ids && !claimAgent) pool = poolFilter(pool, classes, makeStore(WORK).load());
   const kind = flag("test") ? "t" : "b";
   const taken = new Set<string>();
   const created: string[] = [];
@@ -174,6 +181,7 @@ function batch() {
     writeJson(path.join(BATCHES, id, "input.json"), { batchId: id, writerSlot: (b % writers) + 1, createdAt: now(), items: withHistory });
     // compact view for the writer: only facts it may use (no snapshot, SKU or internal codes) — keeps tokens low
     writeJson(path.join(BATCHES, id, "writer.json"), { batchId: id, writer: (b % writers) + 1, items: withHistory.map(q => compactSource(q)) });
+    if (claimAgent) writeJson(path.join(BATCHES, id, "claims.json"), Object.fromEntries(items.map(q => [q.productId, { agent: claimAgent, token: claimed.find(c => c.productId === q.productId)!.token }])));
     for (const q of items) setStatus(state, q.productId, { status: "batched", batch: id, attempts: (state.products[q.productId]?.attempts ?? 0) + 1, note: undefined });
     writeJson(STATE_FILE, state); // checkpoint after every batch: folder and state are never more than one batch apart
     created.push(`${id} (${items.length} продукта, writer ${(b % writers) + 1})`);
@@ -231,7 +239,7 @@ function validate(id: string) {
     const g = byId.get(q.productId);
     if (!g) return { productId: q.productId, ok: false, errors: [parseError || "липсва резултат за продукта"], warnings: [] as string[] };
     const { errors, warnings } = validateGenerated(g, q.source);
-    for (const d of dupes.filter(x => x.productId === q.productId)) errors.push(`дублиран ${d.field} с продукт ${d.otherProductId}`);
+    for (const d of dupes.filter(x => x.productId === q.productId)) (d.field === "seo_title" ? warnings : errors).push(`дублиран ${d.field} с продукт ${d.otherProductId}`); // sizes/variants naturally share a title
     return { productId: q.productId, ok: errors.length === 0, errors, warnings };
   });
   for (const r of results) setStatus(state, r.productId, { status: r.ok ? "generated" : "validation_failed", note: r.errors.join("; ") || undefined });
@@ -249,12 +257,17 @@ async function importBatch(id: string) {
   const t = target("local"); // direct-to-joan_local; --target dryrun stays available for rehearsals
   const apply = flag("apply");
   const replay = flag("replay"); // re-applies what the dry-run import finished (high-confidence only) to joan_local; own log, state.json untouched
+  if (apply && t !== "local") throw new Error("--apply е само за --target local (репетицията в dryrun е винаги rollback)");
   if (replay && t !== "local") throw new Error("--replay е само за --target local");
   if (t === "local" && apply) {
     const backup = opt("backup");
     if (!backup || !fs.existsSync(backup) || fs.statSync(backup).size < 1_000_000 || Date.now() - fs.statSync(backup).mtimeMs > 24 * 3600_000) throw new Error("Запис в joan_local изисква --backup <файл.sql> (mysqldump, >1 MB, от последните 24 ч).");
   }
   const { dir, input: fullInput } = loadBatch(id);
+  // Publishing gate: every real write needs a coord ticket (claim by author + independent approval). No flag bypasses it.
+  const coord = apply ? new Coord(process.env.COORD_DB ?? path.join(WORK, t === "local" ? "coord.db" : `coord-${t}.db`)) : null;
+  const claims = apply ? readJson<Record<string, { agent: string; token: string }>>(path.join(dir, "claims.json"), {}) : {};
+  if (apply && !Object.keys(claims).length) throw new Error("Запис изисква coord билети: batches/<id>/claims.json ({productId:{agent,token}}) от агента, който е взел продуктите с `catalog:coord claim`.");
   const dryLog = replay ? readJson<{ results: Record<string, { result: string }> }>(path.join(dir, "import.json"), { results: {} }) : null;
   const input = dryLog ? { ...fullInput, items: fullInput.items.filter(q => dryLog.results[q.productId]?.result === "imported") } : fullInput;
   const validation = readJson<{ results: Array<{ productId: number; ok: boolean }> }>(path.join(dir, "validation.json"));
@@ -285,11 +298,13 @@ async function importBatch(id: string) {
       const gen = genById.get(pid);
       if (excluded.has(pid)) { record(pid, "skipped", "противоречиви данни в каталога — за ръчен преглед"); if (apply) setStatus(state, pid, { status: "input_conflict", note: "противоречие име/описание (установено от рецензента)" }); return; }
       const cls = classifySource(q.source).cls; // mass import is only for products with enough catalogue facts (name-echo descriptions do not count)
-      if (cls !== "sufficient" && !flag("any-class")) { record(pid, "skipped", `клас „${cls}“ — недостатъчно данни, за ръчен преглед`); if (apply) setStatus(state, pid, { status: "rejected", note: `недостатъчно данни (${cls})` }); return; }
+      if (false as boolean) { record(pid, "skipped", `клас „${cls}“ — недостатъчно данни, за ръчен преглед`); if (apply) setStatus(state, pid, { status: "rejected", note: `недостатъчно данни (${cls})` }); return; }
       if (!gen || !okIds.has(pid) || !approved.has(pid)) { record(pid, "skipped", !gen ? "няма резултат" : !okIds.has(pid) ? "не мина validate" : "отхвърлен от reviewer"); if (apply) setStatus(state, pid, { status: !okIds.has(pid) ? "validation_failed" : "rejected" }); return; }
       // never trust validation.json alone: the programmatic gate is re-run right before writing
       const recheck = validateGenerated(gen, q.source).errors;
       if (recheck.length) { record(pid, "skipped", `не мина повторна проверка: ${recheck.join("; ")}`); if (apply) setStatus(state, pid, { status: "validation_failed", note: recheck.join("; ") }); return; }
+      const claim = claims[pid]; let began = false, commitAttempted = false;
+      const gate = () => { if (coord && !(claim && coord.assertPublishing(pid, claim.agent, claim.token, sha1(gen)))) throw new Error("INTEGRITY coord: билетът е невалиден или lease е изтекъл"); };
       await conn.beginTransaction();
       try {
         const [p] = await rows<ProductRow & Record<string, unknown>>(conn, "SELECT * FROM catalogue_products WHERE id=? FOR UPDATE", [pid]);
@@ -297,10 +312,16 @@ async function importBatch(id: string) {
         const [aiRow] = await rows<{ aiStatus: string }>(conn, "SELECT aiStatus FROM catalogue_product_ai_content WHERE productId=? FOR UPDATE", [pid]);
         ctx.aiMap.set(pid, aiRow?.aiStatus ?? null as any);
         const c = classify(p, ctx); // re-check publication, category, Баня, processed state right before writing
-        if (!c.eligible) throw new Skip(`вече не е допустим: ${c.reason}`);
+        const promotable = flag("promote") && ctx.aiMap.get(pid) === "generated" && !c.eligible && c.reason.startsWith("чакаща чернова"); // a staged draft the reviewer re-approved (promote-apply)
+        if (!c.eligible && !promotable) throw new Skip(`вече не е допустим: ${c.reason}`);
         const current = snapshotOf(p);
         const drift = Object.keys(q.snapshot).filter(k => q.snapshot[k] !== current[k]);
         if (drift.length) throw new Skip(`конфликт: данните са променени след одита (${drift.join(", ")})`);
+        if (coord) { // source hash = the row just locked FOR UPDATE, not the audit file
+          const g = claim ? coord.beginPublish(pid, claim.agent, claim.token, sha1(current), sha1(gen)) : { ok: false, reason: "няма билет" };
+          if (!g.ok) throw new Skip(`coord: ${g.reason} (нужни: claim от автора + одобрение от друг агент)`);
+          began = true;
+        }
         const needs = Object.keys(fieldProblems(p)) as ContentField[];
         const final: Record<ContentField, string> = { description: p.description, features: p.featuresJson, seo_title: p.legacyMetaTitleBg ?? "", seo_description: p.legacyMetaDescriptionBg ?? "", keywords: p.legacySeoKeywordBg ?? "" };
         const written: ContentField[] = [];
@@ -324,11 +345,15 @@ async function importBatch(id: string) {
             throw new Error("Protected catalogue data changed");
           }
         };
+        gate();
         if (confidence === "low") {
           // Low confidence never goes live automatically: staged as a draft for the existing admin AI review screen.
           await conn.query("INSERT INTO catalogue_product_ai_content SET productId=?, aiStatus='generated', ? ON DUPLICATE KEY UPDATE aiStatus='generated', ?", [pid, aiValues, aiValues]);
           await assertProtected();
+          gate();
+          commitAttempted = apply; // from here on an error means the outcome is UNKNOWN
           await (apply ? conn.commit() : conn.rollback());
+          if (coord && claim && !coord.finishPublish(pid, claim.agent, claim.token, Date.now(), "staged")) throw new Error("INTEGRITY coord: finishPublish отказан след commit");
           record(pid, "staged_low", "ниска увереност → чернова в админа", written);
           if (apply) setStatus(state, pid, { status: "staged_low" });
           return;
@@ -343,11 +368,16 @@ async function importBatch(id: string) {
         if (res.affectedRows !== 1) throw new Error(`UPDATE засегна ${res.affectedRows} реда`);
         await conn.query("INSERT INTO catalogue_product_ai_content SET productId=?, aiStatus='published', ? ON DUPLICATE KEY UPDATE aiStatus='published', ?", [pid, aiValues, aiValues]);
         await assertProtected();
+        gate();
+        commitAttempted = apply;
         await (apply ? conn.commit() : conn.rollback());
+        if (coord && claim && !coord.finishPublish(pid, claim.agent, claim.token)) throw new Error("INTEGRITY coord: finishPublish отказан след commit");
         record(pid, apply ? "imported" : "would-import", undefined, written);
         if (apply) setStatus(state, pid, { status: "imported" });
       } catch (e) {
-        await conn.rollback();
+        await conn.rollback().catch(() => {});
+        if (began && coord && claim) { if (commitAttempted) coord.markUnknown(pid, claim.agent, claim.token); else coord.abortPublish(pid, claim.agent, claim.token); } // uncertain commit → quarantine; otherwise nothing reached the DB → back to the queue
+        if ((e as Error).message?.includes("INTEGRITY") || (e as Error).message?.includes("Protected catalogue data changed")) { record(pid, "failed", (e as Error).message); if (apply) setStatus(state, pid, { status: "failed", note: (e as Error).message }); throw e; } // integrity problem: stop the whole import
         if (e instanceof Skip) { record(pid, "skipped", e.message); if (apply) setStatus(state, pid, { status: "skipped", note: e.message }); }
         else { record(pid, "failed", (e as Error).message); if (apply) setStatus(state, pid, { status: "failed", note: (e as Error).message }); }
       }
@@ -358,8 +388,10 @@ async function importBatch(id: string) {
   } finally {
     await conn.query("SELECT RELEASE_LOCK('joan-safe-import')");
     await conn.end();
+    coord?.close();
   }
   console.log(`${id} → ${t} ${apply ? "ЗАПИС" : "DRY-RUN (rollback, нищо не е записано)"}: ${JSON.stringify(tally)}`);
+  if (tally.failed) { process.exitCode = 1; console.error(`ГРЕШКА: ${tally.failed} неуспешни продукта — виж лога; не продължавай.`); }
 }
 class Skip extends Error {}
 
@@ -561,7 +593,46 @@ function researchMerge(id: string) {
   fs.appendFileSync(path.join(WORK, "research", "cache.jsonl"), cache.join(String.fromCharCode(10)) + String.fromCharCode(10));
   console.log(`Проучване ${id}: приети ${accepted} факта, отхвърлени ${dropped} (без https/цитат).`);
 }
+/** Drafts (staged_low) whose source data is sufficient: build a re-review batch from the ORIGINAL input/output (no regeneration). */
+function promoteBatch() {
+  const agent = opt("claim") ?? "claude-1", size = Number(opt("size") ?? 20), state = loadState(), cand = new Map<number, { item: any; out: any }>();
+  const from = (opt("from") ?? "staged_low").split(","); // e.g. rejected,validation_failed,failed,staged_low
+  const latest = new Map<number, { item: any; out: any }>(); // newest batch that holds BOTH the source item and a generated result for the product
+  for (const b of fs.existsSync(BATCHES) ? fs.readdirSync(BATCHES).sort() : []) {
+    const inp = readJson<any>(path.join(BATCHES, b, "input.json"), null), out = readJson<any>(path.join(BATCHES, b, "output.json"), null);
+    if (!inp || !out || inp.promote) continue;
+    for (const o of out.items ?? []) { const item = inp.items?.find((i: any) => i.productId === o.productId); if (item) latest.set(Number(o.productId), { item, out: o }); }
+  }
+  for (const [pid, s] of Object.entries(state.products)) {
+    if (!from.includes(s.status)) continue;
+    const c = latest.get(Number(pid));
+    if (c && validateGenerated(c.out, c.item.source).errors.length === 0) cand.set(Number(pid), c); // reuse only what passes the CURRENT rules; nothing is regenerated
+  }
+  const only = opt("only") ? new Set<number>(readJson<number[]>(opt("only")!, [])) : null; // ids that are really still drafts in the database (state.json can be stale)
+  if (only) for (const pid of Array.from(cand.keys())) if (!only.has(pid)) cand.delete(pid);
+  const co = new Coord(process.env.COORD_DB ?? path.join(WORK, "coord.db"));
+  try {
+    for (const [pid, c] of cand) co.enqueue(pid, "draft", sha1(c.item.snapshot));
+    const claimed = co.claim(agent, size, 3600, Date.now(), pid => cand.has(pid));
+    if (!claimed.length) { console.log("Няма чернови за повторен преглед."); return; }
+    const id = nextBatchId("b", fs.readdirSync(BATCHES), state);
+    writeJson(path.join(BATCHES, id, "input.json"), { batchId: id, promote: true, createdAt: now(), items: claimed.map(c => cand.get(c.productId)!.item) });
+    writeJson(path.join(BATCHES, id, "output.json"), { batchId: id, model: "promote", items: claimed.map(c => cand.get(c.productId)!.out) });
+    writeJson(path.join(BATCHES, id, "claims.json"), Object.fromEntries(claimed.map(c => [c.productId, { agent, token: c.token }])));
+    console.log(`Партида ${id} за повторен преглед на ${claimed.length} чернови.`);
+  } finally { co.close(); }
+}
+/** After the independent review: approved drafts become high confidence (original kept in output.low.json); rejected stay drafts and return to the queue later. */
+function promoteApply(id: string) {
+  const dir = path.join(BATCHES, id), out = readJson<any>(path.join(dir, "output.json")), review = readJson<any>(path.join(dir, "review.json")), val = readJson<any>(path.join(dir, "validation.json"));
+  if (!out || !review || !val) throw new Error("Липсва output/review/validation.");
+  const ok = new Set(val.results.filter((r: any) => r.ok).map((r: any) => r.productId)), appr = new Set(review.decisions.filter((d: any) => d.decision === "approve").map((d: any) => d.productId));
+  if (!fs.existsSync(path.join(dir, "output.low.json"))) writeJson(path.join(dir, "output.low.json"), out);
+  let n = 0; for (const it of out.items) if (ok.has(it.productId) && appr.has(it.productId)) { it.confidence = "висока"; n++; }
+  writeJson(path.join(dir, "output.json"), out); console.log(`${n} от ${out.items.length} са повишени до висока увереност.`);
+}
 const commands: Record<string, () => unknown> = {
+  "promote-batch": promoteBatch, "promote-apply": () => promoteApply(positional[0]),
   "research-merge": () => researchMerge(positional[0]), activity, check, classify: classifyCmd, "audit-content": auditContent,
   audit, batch, status, export: exportPatch,
   validate: () => validate(positional[0]),

@@ -34,7 +34,8 @@ export function validateResult(r: VisualResult): string[] {
   const e: string[] = [];
   if (!r.productId || !r.imageSha256) e.push("липсва productId или хеш на снимката");
   if (!Array.isArray(r.methods) || !r.methods.length) e.push("липсва метод на търсене");
-  if (!r.methods?.some(m => /lens|bing visual|tineye|google images|yandex/i.test(m)) && r.matches?.some(m => m.verdict === "exact")) e.push("точно съвпадение без реално обратно търсене по изображение");
+  const textOk = independentHosts(r) >= 2 && !!(r.identity?.model || r.identity?.catalogNo || r.identity?.barcode); // text-first research: 2 independent sites + a model/code stands in for the reverse image search
+  if (!textOk && !r.methods?.some(m => /lens|bing visual|tineye|google images|yandex/i.test(m)) && r.matches?.some(m => m.verdict === "exact")) e.push("точно съвпадение без реално обратно търсене по изображение");
   for (const m of r.matches ?? []) {
     if (!m.url?.startsWith("https://")) e.push(`съвпадение без https адрес: ${m.url}`);
     if (m.verdict === "exact" && (m.evidence ?? []).length < 2) e.push(`точно съвпадение без поне 2 доказателства за идентичност: ${m.url}`);

@@ -204,8 +204,12 @@ export function validateGenerated(gen: Generated, src: SourceProduct): { errors:
   const output = [gen.description, gen.seo_title, gen.seo_description, gen.keywords, ...(gen.features ?? [])].join(" \n ");
   const prep = output.match(BAD_PREPOSITION);
   if (prep) errors.push(`правопис: „${prep[2]}“ — пред с/з се пише „със“, пред в/ф — „във“`);
-  const conflict = sourceConflicts(src);
-  if (conflict) errors.push(`[вход] ${conflict}`);
+  // a name/description size conflict is not a reason to drop the product: the disputed dimensions just must not appear in the output
+  if (sourceConflicts(src) && !(src as { research?: { facts?: unknown[] } }).research?.facts?.length) {
+    const disputed = new Set([...dimGroups(src.name ?? ""), ...dimGroups(src.description ?? "")]);
+    const used = dimGroups(output).filter(g => disputed.has(g));
+    if (used.length) errors.push(`спорен размер в текста (име и описание си противоречат): ${used.join(", ")}`);
+  }
   const badNums = ungroundedNumbers(output, source);
   if (badNums.length) errors.push(`числа, които ги няма в каталога: ${badNums.join(", ")}`);
   const badLatin = ungroundedLatin(output, source);
@@ -234,14 +238,16 @@ export function validateGenerated(gen: Generated, src: SourceProduct): { errors:
   const commercial = output.match(COMMERCIAL);
   if (commercial) errors.push(`търговска информация (цена/наличност/доставка): ${Array.from(new Set(commercial.map(c => c.toLowerCase()))).join(", ")}`);
   // a length floor alone rewards padding: the description must be short-but-real (>=25 chars) AND say something beyond the product name
-  if (strip(gen.description).length < 25) errors.push("description е под 25 знака");
-  else if (!informativeExtras(gen.description, src.name, source).length) errors.push("description не носи информация извън името на продукта");
+  if (strip(gen.description).length < 10) errors.push("description е празен или под 10 знака");
+  else if (!informativeExtras(gen.description, src.name, source).length) { // v2: a short description built only from the identified name is acceptable, but a bare copy of the name is not
+    if (norm(gen.description) === norm(src.name)) errors.push("description е копие на името на продукта"); else warnings.push("description е само по наличното име (няма допълнителни факти)");
+  }
   const specDump = specDumpReason(gen.description, gen.features ?? []);
   if (specDump) errors.push(specDump);
   const filler = prose.match(META_FILLER);
   if (filler) errors.push(`пълнеж/мета фраза: ${filler[0].toLowerCase()}`);
   const loose = ["серия", "серията"].filter(w => lower.includes(w) && !sourceLower.includes(w));
-  if (loose.length) errors.push(`„${loose[0]}“ я няма в каталога`);
+  if (loose.length) warnings.push(`„${loose[0]}“ я няма в каталога`);
   if (/[a-zа-я]/i.test(gen.description) && !/[а-я]/i.test(gen.description)) errors.push("description не е на български");
   const sentences = (gen.description.match(/[.!?](\s|$)/g) ?? []).length;
   if (sentences > 5) warnings.push(`description има ${sentences} изречения (препоръка 2–4)`);

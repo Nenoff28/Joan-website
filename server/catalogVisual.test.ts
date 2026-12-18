@@ -33,6 +33,11 @@ describe("visual research results", () => {
     expect(usableFacts(base({ contradictions: ["тегло 2 кг срещу 3 кг"] }))).toEqual([]);
     expect(validateResult(base({ methods: ["текстово търсене"] })).join()).toMatch(/обратно търсене/);
   });
+  it("text-first research: text-only methods are valid with 2 independent hosts and a model/code", () => {
+    const two = base({ methods: ["текстово търсене"], matches: [{ url, site: "a", verdict: "exact", evidence: ["модел", "марка"] }, { url: "https://b.example/p", site: "b", verdict: "exact", evidence: ["модел", "размер"] }] });
+    expect(validateResult(two)).toEqual([]);
+    expect(validateResult({ ...two, identity: { brand: "BIKE" } }).join()).toMatch(/обратно търсене/); // brand alone is not an identity
+  });
   it("non-https sources are rejected", () => {
     expect(validateResult(base({ matches: [{ url: "http://x.example", site: "x", verdict: "similar", evidence: [] }] })).join()).toMatch(/https/);
   });
