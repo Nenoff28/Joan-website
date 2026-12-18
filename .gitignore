@@ -13,6 +13,8 @@ build/
 .env.development.local
 .env.test.local
 .env.production.local
+.env.*
+!.env.example
 
 # IDE and editor files
 .vscode/
@@ -138,3 +140,4 @@ client/public/media/uploads/
 
 # Automatic database copies made before an admin import (contain customer data)
 /backups/
+tmp-e2e/

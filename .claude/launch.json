@@ -4,9 +4,29 @@
     {
       "name": "joan-dev",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["node_modules/tsx/dist/cli.mjs", "watch", "server/index.ts"],
-      "env": { "NODE_ENV": "development" },
+      "runtimeArgs": [
+        "node_modules/tsx/dist/cli.mjs",
+        "watch",
+        "server/index.ts"
+      ],
+      "env": {
+        "NODE_ENV": "development"
+      },
       "port": 3000
+    },
+    {
+      "name": "joan-integration-test",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/tsx/dist/cli.mjs",
+        "server/index.ts"
+      ],
+      "env": {
+        "DOTENV_CONFIG_PATH": ".env.integration-test",
+        "PORT": "3200",
+        "CANONICAL_ORIGIN": "http://localhost:3200"
+      },
+      "port": 3200
     }
   ]
 }

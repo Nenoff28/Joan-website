@@ -70,7 +70,8 @@ import {
 } from "./customerAccounts";
 import { importLegacyOrders, previewLegacyOrders } from "./legacyOrders";
 import { exportDatabase, importDatabase, previewDatabaseImport } from "./databaseTransfer";
-import { shippingService } from "./couriers/shippingService";
+import { shippingRouter } from "./shippingRouter";
+import { integrationsRouter } from "./integrationsRouter";
 
 const availabilitySchema = z.enum(["in_stock", "on_request", "out_of_stock"]);
 const orderStatusSchema = z.enum(["new", "contacted", "confirmed", "closed", "cancelled"]);
@@ -98,17 +99,31 @@ const publicCataloguePageSchema = z.object({
   maxPrice: z.number().nonnegative().max(1_000_000).optional(),
   sort: catalogueSortSchema.optional(),
 });
+const shippingAddressSchema = z.object({
+  siteId: z.number().int().positive().optional(),
+  city: z.string().trim().min(1).max(160),
+  postcode: z.string().trim().min(1).max(20),
+  street: z.string().trim().max(160).optional(),
+  streetNo: z.string().trim().max(32).optional(),
+  details: z.string().trim().max(300).optional(),
+});
+/** The browser sends a choice and a signed quote token only: unknown keys such as a price are stripped. */
+const orderShippingSchema = z.object({
+  quoteToken: z.string().max(2000).optional(),
+  provider: z.enum(["speedy", "econt"]).optional(),
+  deliveryType: z.enum(["address", "office", "locker", "pickup", "quote_pending"]),
+  officeCode: z.string().trim().min(1).max(32).optional(),
+  address: shippingAddressSchema.optional(),
+  unconfirmed: z.boolean().optional(),
+});
 export const appRouter = router({
   system: systemRouter,
-  shipping: router({
-    offices: publicProcedure.query(() => shippingService().offices()),
-    quote: publicProcedure
-      .input(z.object({ courier: z.enum(["econt", "speedy"]), officeCode: z.string().trim().min(1).max(32) }))
-      .query(({ input, ctx }) => shippingService().quote(input.courier, input.officeCode, clientAddress(ctx.req))),
-  }),
+  shipping: shippingRouter,
+  integrations: integrationsRouter,
   staff: staffRouter,
   access: accessRouter,
   catalogue: router({
+
     metadata: publicProcedure.input(publicCatalogueLanguageInput).query(({ input }) => getPublicCatalogueMetadata(input?.language)),
     page: publicProcedure.input(publicCataloguePageSchema).query(({ input }) => getPublicCataloguePage(input)),
     bestSellers: publicProcedure.input(publicCatalogueLanguageInput).query(({ input }) => getPublicBestSellers(8, input?.language)),
@@ -137,6 +152,7 @@ export const appRouter = router({
       invoiceAddress: z.string().trim().min(3).max(1200).nullable().optional(),
       invoiceAddressAdditional: z.string().trim().max(1200).nullable().optional(),
       invoiceAdditionalInfo: z.string().trim().max(4000).nullable().optional(),
+      shipping: orderShippingSchema.optional(),
     }).refine((input) => Boolean(input.items?.length || (input.productSlug && input.quantity)), { message: "At least one product is required", path: ["items"] }).superRefine((input, ctx) => {
       if (!input.invoiceRequested) return;
       const required: Array<[keyof typeof input, string]> = [

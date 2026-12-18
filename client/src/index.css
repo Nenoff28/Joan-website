@@ -2326,3 +2326,28 @@ main .section-heading, .brochure-heading { border-left: 0; padding-left: 0; }
 /* iOS Safari zooms the page when an input under 16px is focused */
 @media (pointer: coarse) { .quantity-input { font-size: 16px; } }
 .quantity-input:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+
+/* Speedy delivery quote (server-signed price for the current cart) */
+.shipping-quote, .shipping-address { display: grid; gap: .6rem; margin-top: 1rem; }
+.shipping-address { border: 1px solid #e3e6df; border-radius: 6px; margin-inline: 0; padding: 1rem; }
+.shipping-address legend { font-family: "Manrope", sans-serif; font-size: .9rem; font-weight: 800; padding: 0 .4rem; }
+.shipping-quote-options { display: grid; gap: .5rem; list-style: none; margin: 0; padding: 0; }
+.checkout-form-panel .shipping-quote-options label { align-items: center; background: #fff; border: 1.5px solid #d9ddd5; border-radius: 6px; cursor: pointer; display: grid; gap: .7rem; grid-template-columns: auto minmax(0, 1fr) auto; min-height: 56px; padding: .65rem .9rem; }
+.shipping-quote-options label:has(input:checked) { background: #fff7f6; border-color: var(--red); box-shadow: 0 0 0 3px rgba(215,25,32,.1); }
+.shipping-quote-options label:has(input:focus-visible) { outline: 3px solid var(--red); outline-offset: 2px; }
+.shipping-quote-options input { accent-color: var(--red); height: 18px; width: 18px; }
+.shipping-quote-options span { display: grid; gap: .15rem; min-width: 0; }
+.shipping-quote-options b { font-family: "Manrope", sans-serif; font-size: .88rem; }
+.shipping-quote-options small { align-items: center; color: var(--slate); display: inline-flex; font-size: .76rem; gap: .3rem; }
+.shipping-quote-options strong { font-family: "Manrope", sans-serif; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.shipping-quote-status, .shipping-quote-note { align-items: start; background: #f6f7f3; border-radius: 6px; color: var(--charcoal); display: flex; font-size: .84rem; gap: .55rem; line-height: 1.45; margin: 0; padding: .7rem .85rem; }
+.shipping-quote-note { background: transparent; color: var(--slate); font-size: .78rem; padding: 0 .2rem; }
+.shipping-quote-status svg, .shipping-quote-note svg { flex: 0 0 auto; margin-top: .15rem; }
+.shipping-quote-warn { background: #fff1f0; color: #8a1b17; }
+.shipping-quote-spin { animation: shipping-quote-spin 1s linear infinite; }
+@keyframes shipping-quote-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .shipping-quote-spin { animation: none; } }
+.checkout-delivery-line { align-items: baseline; border-top: 1px solid #ebede7; display: flex; flex-wrap: wrap; gap: .3rem .8rem; justify-content: space-between; padding: .7rem 0 0; }
+.checkout-delivery-line span { color: var(--slate); font-size: .86rem; }
+.checkout-delivery-line strong { font-variant-numeric: tabular-nums; }
+.checkout-delivery-line small { color: var(--slate); flex-basis: 100%; font-size: .74rem; }

@@ -5,6 +5,7 @@ import { displayPrice } from "@/lib/price";
 import { store } from "@/lib/storeData";
 import { courierOfficeAddress } from "@/lib/courierAddress";
 import { CourierOfficePicker } from "@/components/CourierOfficePicker";
+import { ShippingQuote, SpeedyAddressQuote, type ShippingSelection } from "@/components/ShippingQuote";
 import type { CourierOffice } from "../../../server/couriers/types";
 /** DESIGN REMINDER — Red Workshop Modernism: the demo checkout behaves like a clear work order—precise fields, visible validation, zero payment ambiguity. */
 import { Layout, PageMeta } from "@/components/Storefront";
@@ -162,6 +163,9 @@ export default function Checkout() {
   const [deliveryMethod, setDeliveryMethod] = useState<"address" | "office" | "pickup">("address");
   const pickup = deliveryMethod === "pickup";
   const [courierChoice, setCourierChoice] = useState<{ office: CourierOffice; priceEur: number | null } | null>(null);
+  // Server-confirmed Speedy price for the current cart and choice; the order carries its signed token, never the number.
+  const [speedySelection, setSpeedySelection] = useState<ShippingSelection | null>(null);
+  const speedyAvailable = trpc.shipping.available.useQuery(undefined, { staleTime: 5 * 60_000, retry: false }).data?.speedy === true;
   const [regionQuery, setRegionQuery] = useState("");
   const [cityQuery, setCityQuery] = useState("");
   const [regionSuggestionsOpen, setRegionSuggestionsOpen] = useState(false);
@@ -180,11 +184,17 @@ export default function Checkout() {
           : "The request could not be saved. Please try again."
       ),
   });
-  const total = checkoutRows.reduce(
+  const productsTotal = checkoutRows.reduce(
     (sum, row) =>
       sum + (Number(row.product.price?.replace("€", "")) || 0) * row.quantity,
     0
   );
+  const quoteItems = useMemo(() => checkoutRows.map(row => ({ productSlug: row.product.slug, quantity: row.quantity })), [checkoutRows]);
+  const confirmedShipping = !pickup && speedySelection && !speedySelection.pending && speedySelection.token && speedySelection.priceEur !== undefined ? speedySelection.priceEur : null;
+  const shippingAddedToTotal = confirmedShipping !== null && speedySelection?.shippingInTotal === true;
+  const total = productsTotal + (shippingAddedToTotal ? confirmedShipping : 0);
+  const speedyOfficeChosen = deliveryMethod === "office" && courierChoice?.office.courier === "speedy";
+  const speedyPending = (speedyOfficeChosen || (deliveryMethod === "address" && speedyAvailable)) && speedySelection?.pending === true;
   const regions = useMemo(
     () =>
       Array.from(new Set(bulgarianLocations.map(location => location.region))),
@@ -412,6 +422,8 @@ export default function Checkout() {
       next.phone = t("validationPhone");
     if (deliveryMethod === "office" && !courierChoice)
       next.address = language === "bg" ? "Изберете офис на куриер." : "Choose a courier office.";
+    if (speedyPending)
+      next.address = language === "bg" ? "Изчакайте изчисляването на доставката." : "Wait for the delivery calculation to finish.";
     if (deliveryMethod === "address") {
       if (values.address.trim().length < 6) next.address = t("validationAddress");
       if (!values.region)
@@ -445,6 +457,23 @@ export default function Checkout() {
     setErrors(next);
     return Object.keys(next).length === 0;
   }
+  /** Only the choice and the signed token leave the browser. Without a confirmed quote the order is marked for an operator quote. */
+  function shippingPayload() {
+    if (pickup) return { deliveryType: "pickup" as const };
+    const selection = speedySelection;
+    if (deliveryMethod === "office" && courierChoice?.office.courier === "speedy" && selection) {
+      const office = courierChoice.office;
+      const deliveryType = office.isLocker ? ("locker" as const) : ("office" as const);
+      return selection.token ? { provider: "speedy" as const, deliveryType, officeCode: office.code, quoteToken: selection.token } : { provider: "speedy" as const, deliveryType, officeCode: office.code, unconfirmed: true };
+    }
+    if (deliveryMethod === "address" && speedyAvailable) {
+      const address = selection?.address ?? { city: values.city.trim(), postcode: values.postcode.trim() };
+      return selection?.token && selection.address
+        ? { provider: "speedy" as const, deliveryType: "address" as const, address: selection.address, quoteToken: selection.token }
+        : { provider: "speedy" as const, deliveryType: "address" as const, address, unconfirmed: true };
+    }
+    return undefined;
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!validate()) return;
@@ -462,8 +491,9 @@ export default function Checkout() {
         ...(pickup
           ? { address: `Вземане от магазина — ${store.address}`, region: "Силистра", city: "Силистра", postcode: "7500" }
           : deliveryMethod === "office" && courierChoice
-          ? courierOfficeAddress(courierChoice.office, courierChoice.priceEur)
+          ? courierOfficeAddress(courierChoice.office, speedyOfficeChosen ? confirmedShipping : courierChoice.priceEur, speedyOfficeChosen && confirmedShipping !== null)
           :{ address: values.address.trim(), region: values.region.trim(), city: values.city.trim(), postcode: values.postcode.trim() }),
+        ...(shippingPayload() ? { shipping: shippingPayload()! } : {}),
         invoiceRequested: values.invoiceRequested,
         invoiceCompanyName: values.invoiceRequested ? values.invoiceCompanyName.trim() : null,
         invoiceEik: values.invoiceRequested ? values.invoiceEik.trim() : null,
@@ -614,7 +644,10 @@ export default function Checkout() {
                     </div>
                     {pickup && <p className="pickup-note">{language === "bg" ? `Магазин ЖОАН, ${store.address}. Ще Ви се обадим, за да потвърдим кога поръчката е готова за вземане.` : `JOAN store, ${store.address}. We will call you to confirm when the order is ready for pickup.`}</p>}
                     {deliveryMethod === "office" && <>
-                      <CourierOfficePicker selected={courierChoice?.office ?? null} onChange={(office, priceEur) => { setCourierChoice({ office, priceEur }); setErrors(current => ({ ...current, address: undefined })); }} />
+                      <CourierOfficePicker selected={courierChoice?.office ?? null} onChange={(office, priceEur) => { setCourierChoice({ office, priceEur }); setSpeedySelection(null); setErrors(current => ({ ...current, address: undefined })); }} />
+                      {speedyOfficeChosen && courierChoice && (
+                        <ShippingQuote items={quoteItems} language={language} onChange={setSpeedySelection} request={{ deliveryType: courierChoice.office.isLocker ? "locker" : "office", officeCode: courierChoice.office.code }} />
+                      )}
                       {errors.address && <small className="field-error">{errors.address}</small>}
                     </>}
                   </fieldset>
@@ -768,6 +801,9 @@ export default function Checkout() {
                       )}
                     </label>
                   </fieldset>}
+                  {deliveryMethod === "address" && speedyAvailable && values.city.trim().length >= 2 && /^\d{4}$/.test(values.postcode) && (
+                    <SpeedyAddressQuote items={quoteItems} city={values.city} postcode={values.postcode} language={language} onChange={setSpeedySelection} />
+                  )}
                   <fieldset className="invoice-fieldset">
                     <legend>{language === "bg" ? "Данни за фактура" : "Invoice details"}</legend>
                     <div className="invoice-choice-group" role="radiogroup" aria-label={language === "bg" ? "Желаете ли фактура" : "Do you want an invoice"}>
@@ -987,6 +1023,13 @@ export default function Checkout() {
                         </article>
                       ))}
                     </div>
+                    {confirmedShipping !== null && (
+                      <div className="checkout-delivery-line">
+                        <span>{language === "bg" ? "Доставка със Speedy" : "Speedy delivery"}</span>
+                        <strong>{displayPrice(`${confirmedShipping.toFixed(2)}€`)}</strong>
+                        {!shippingAddedToTotal && <small>{language === "bg" ? "Заплаща се на куриера и не е в общата сума." : "Paid to the courier; not in the total."}</small>}
+                      </div>
+                    )}
                     <div className="checkout-total">
                       <span>{t("total")}</span>
                       <strong>
@@ -1013,7 +1056,7 @@ export default function Checkout() {
                   <h2>{language === "bg" ? "Какво следва" : "What happens next"}</h2>
                   <ol>
                     <li>{language === "bg" ? "Оператор на Жоан се свързва с Вас, за да потвърди наличност, цена и доставка." : "A Joan operator contacts you to confirm availability, price and delivery."}</li>
-                    {pickup ? <li>{language === "bg" ? `Вземате поръчката от магазина: ${store.address}.` : `You collect the order at the store: ${store.address}.`}</li> : deliveryMethod === "office" ? <li>{language === "bg" ? "Пратката се изпраща до избрания офис; ориентировъчната цена е за 2 кг и се потвърждава от оператор." : "The parcel goes to the chosen office; the estimated price is for 2 kg and confirmed by an operator."}</li> : <>
+                    {pickup ? <li>{language === "bg" ? `Вземате поръчката от магазина: ${store.address}.` : `You collect the order at the store: ${store.address}.`}</li> : deliveryMethod === "office" ? <li>{speedyOfficeChosen ? (language === "bg" ? "Пратката се изпраща до избрания офис. Цената на доставката е изчислена по Вашата количка; операторът я потвърждава с поръчката." : "The parcel goes to the chosen office. The delivery price is calculated for your cart and confirmed by an operator with the order.") : language === "bg" ? "Пратката се изпраща до избрания офис; ориентировъчната цена е за 2 кг и се потвърждава от оператор." : "The parcel goes to the chosen office; the estimated price is for 2 kg and confirmed by an operator."}</li> : <>
                       <li>{language === "bg" ? "Доставката е експресна и е за сметка на клиента." : "Delivery is express and paid by the customer."}</li>
                       <li>{language === "bg" ? "Поръчка до 16:00 в работен ден се изпраща същия ден и пристига на следващия." : "Orders placed by 16:00 on a working day ship the same day and arrive the next day."}</li>
                     </>}

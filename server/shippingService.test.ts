@@ -56,6 +56,8 @@ describe("shipping service", () => {
 describe("shippingAdaptersFromEnv", () => {
   it("configures only couriers with a username and password", () => {
     expect(Object.keys(shippingAdaptersFromEnv({ ECONT_API_URL: "https://ee.econt.com/services", ECONT_USERNAME: "u", ECONT_PASSWORD: "p" }))).toEqual(["econt"]);
-    expect(Object.keys(shippingAdaptersFromEnv({ SPEEDY_USERNAME: "968304", SPEEDY_PASSWORD: "" }))).toEqual([]);
+    // The legacy Speedy variables are ignored: Speedy is served by the new provider.
+    expect(Object.keys(shippingAdaptersFromEnv({ SPEEDY_USERNAME: "u", SPEEDY_PASSWORD: "p" }))).toEqual([]);
   });
 });
+

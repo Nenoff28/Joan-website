@@ -1,0 +1,30 @@
+/* Shipping panel in the order detail; reuses the --ord-* tokens of adminOrderDetail.css. */
+.ord-ship-card { display: grid; }
+.ord-ship-badges { align-items: center; display: flex; flex-wrap: wrap; gap: .4rem; justify-content: flex-end; }
+.ord-ship-badges b { border-radius: 999px; font-size: .66rem; font-weight: 800; padding: .3rem .6rem; }
+.ord-ship-test { background: #fff2dc; color: #8c5b0e; }
+.ord-ship-status { background: #edf0ed; color: #52605c; }
+.ord-ship-status-quoted, .ord-ship-status-confirmed { background: #e8f4ed; color: #276b4d; }
+.ord-ship-status-needs_review { background: #fff0ef; color: #a4292e; }
+.ord-ship-grid { display: grid; gap: .7rem 1.2rem; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); margin: 0; padding: 1rem 1.15rem; }
+.ord-ship-grid dt { color: var(--ord-muted); font-size: .68rem; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; }
+.ord-ship-grid dd { font-size: .86rem; font-variant-numeric: tabular-nums; margin: .15rem 0 0; overflow-wrap: anywhere; }
+.ord-ship-shipment { border-top: 1px solid var(--ord-line); }
+.ord-ship-shipment h3 { font-family: "Manrope", Arial, sans-serif; font-size: .95rem; margin: 0; padding: .9rem 1.15rem 0; }
+.ord-ship-events { border-top: 1px solid var(--ord-line); list-style: none; margin: 0; padding: .6rem 1.15rem; }
+.ord-ship-events li { display: grid; gap: .8rem; grid-template-columns: 9.5rem 1fr; padding: .35rem 0; font-size: .8rem; }
+.ord-ship-events time { color: var(--ord-muted); font-variant-numeric: tabular-nums; }
+.ord-ship-warn, .ord-ship-muted { font-size: .8rem; line-height: 1.5; margin: 0; padding: 0 1.15rem .9rem; }
+.ord-ship-warn { color: #8c5b0e; }
+.ord-ship-muted { align-items: center; color: var(--ord-muted); display: flex; gap: .5rem; padding-top: .9rem; }
+.ord-ship-actions { align-items: end; border-top: 1px solid var(--ord-line); display: flex; flex-wrap: wrap; gap: .6rem; padding: .9rem 1.15rem 1.1rem; }
+.ord-ship-btn { align-items: center; background: #fff; border: 1px solid #c9cfc8; border-radius: 4px; color: var(--ord-ink); cursor: pointer; display: inline-flex; font-size: .78rem; font-weight: 800; gap: .45rem; min-height: 40px; padding: 0 .9rem; }
+.ord-ship-btn:hover:not(:disabled) { border-color: var(--ord-ink); }
+.ord-ship-btn:disabled { cursor: not-allowed; opacity: .6; }
+.ord-ship-btn:focus-visible { outline: 3px solid var(--ord-red); outline-offset: 2px; }
+.ord-ship-primary { background: var(--ord-red); border-color: var(--ord-red); color: #fff; }
+.ord-ship-primary:hover:not(:disabled) { background: #b3141a; border-color: #b3141a; }
+.ord-ship-danger { background: #fff0ef; border-color: #e2b5b5; color: #a4292e; }
+.ord-ship-cod { color: var(--ord-ink); display: grid; font-size: .72rem; font-weight: 800; gap: .3rem; }
+.ord-ship-cod input { border: 1px solid #c9cfc8; border-radius: 4px; font-size: .86rem; min-height: 40px; padding: 0 .7rem; }
+@media (max-width: 560px) { .ord-ship-events li { grid-template-columns: 1fr; gap: .1rem; } .ord-ship-actions > * { flex: 1 1 100%; justify-content: center; } }

@@ -1,0 +1,46 @@
+/* Integrations section: uses the admin theme tokens (--a-*) and panels; only layout specific to this section lives here. */
+.int-tabs { background: var(--a-sunken); border: 1px solid var(--a-line); border-radius: 8px; display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 1rem; padding: 3px; }
+.int-tabs button { background: transparent; border: 0; border-radius: 6px; color: var(--a-muted); font-family: var(--a-head); font-size: .85rem; font-weight: 700; min-height: 40px; padding: 0 1rem; }
+.int-tabs button:hover { color: var(--a-ink); }
+.int-tabs button.is-active { background: var(--a-graphite); color: #fff; }
+.int-env { background: var(--a-warn-wash); border-radius: 8px; color: var(--a-warn); font-size: .86rem; margin: 0 0 1rem; padding: .7rem 1rem; }
+.int-env-live { background: var(--a-green-wash); color: var(--a-green); }
+.int-cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.int-card { background: var(--a-surface); border: 1px solid var(--a-line); border-radius: var(--a-r-panel); display: grid; gap: .9rem; padding: 1.1rem 1.25rem; }
+.int-card header { align-items: center; display: flex; flex-wrap: wrap; gap: .5rem; justify-content: space-between; }
+.int-card h2 { font-family: var(--a-head); font-size: 1.1rem; font-weight: 800; margin: 0; }
+.int-card dl { display: grid; gap: .45rem; margin: 0; }
+.int-card dl > div { display: flex; gap: .8rem; justify-content: space-between; }
+.int-card dt { color: var(--a-muted); font-size: .82rem; }
+.int-card dd { font-size: .86rem; font-variant-numeric: tabular-nums; margin: 0; text-align: right; }
+.int-card .admin-secondary { justify-self: start; }
+.int-muted { color: var(--a-muted); font-size: .86rem; margin: 0; }
+.int-pill { align-items: center; border-radius: 999px; display: inline-flex; font-size: .72rem; font-weight: 800; gap: .3rem; padding: .3rem .65rem; white-space: nowrap; }
+.int-pill-ok { background: var(--a-green-wash); color: var(--a-green); }
+.int-pill-warn { background: var(--a-red-wash); color: var(--a-red-deep); }
+.int-pill-off { background: var(--a-sunken); color: var(--a-muted); }
+.int-error { color: var(--a-red-deep); max-width: 36ch; overflow-wrap: anywhere; }
+.int-two { align-items: start; display: grid; gap: 1rem; grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr); }
+.int-two .admin-panel { margin-top: 0; }
+.int-fields { border: 0; display: grid; gap: 1rem; margin: 0; min-width: 0; padding: 1.1rem 1.25rem 0; }
+.int-fields label, .int-search label, .int-logistics-row label { display: grid; font-size: .82rem; font-weight: 600; gap: .35rem; }
+.int-fields :is(input:not([type="checkbox"]), select), .int-search input, .int-logistics-row input:not([type="checkbox"]) { background: #fff; border: 1px solid var(--a-line-strong); border-radius: var(--a-r-control); font-size: .9rem; min-height: 40px; padding: 0 .7rem; width: 100%; }
+.int-check { align-items: center !important; display: flex !important; font-weight: 500 !important; gap: .6rem !important; }
+.int-check input { accent-color: var(--a-red); height: 18px; width: 18px; }
+.int-actions { padding: 1rem 1.25rem 1.25rem; }
+.int-loading { align-items: center; color: var(--a-muted); display: flex; gap: .5rem; }
+.int-test { align-items: center; border-radius: 8px; display: flex; font-size: .86rem; gap: .5rem; margin: 0; padding: .6rem .8rem; }
+.int-test-ok { background: var(--a-green-wash); color: var(--a-green); }
+.int-test-fail { background: var(--a-red-wash); color: var(--a-red-deep); }
+.int-search { align-items: end; display: flex; flex-wrap: wrap; gap: .75rem; padding: 1rem 1.25rem 0; }
+.int-search input { min-width: 260px; }
+.int-logistics { display: grid; gap: .6rem; padding: 1rem 1.25rem; }
+.int-logistics-row { align-items: end; border: 1px solid var(--a-line); border-radius: 8px; display: grid; gap: .7rem; grid-template-columns: minmax(180px, 1.6fr) repeat(4, minmax(80px, .6fr)) minmax(130px, .9fr) auto; padding: .75rem .9rem; }
+.int-logistics-name { display: grid; gap: .15rem; min-width: 0; }
+.int-logistics-name b { font-size: .88rem; overflow-wrap: anywhere; }
+.int-logistics-name small { color: var(--a-muted); font-size: .75rem; }
+.int-flags { display: grid; gap: .2rem; }
+.int-pager { align-items: center; border-top: 1px solid var(--a-line); display: flex; gap: .8rem; justify-content: flex-end; padding: .8rem 1.25rem; }
+.int-pager span { color: var(--a-muted); font-size: .84rem; }
+@media (max-width: 1100px) { .int-two { grid-template-columns: 1fr; } .int-logistics-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } .int-logistics-name { grid-column: 1 / -1; } }
+@media (max-width: 560px) { .int-tabs button { flex: 1 1 45%; } .int-search input { min-width: 0; width: 100%; } }

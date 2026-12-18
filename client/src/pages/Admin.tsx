@@ -5,6 +5,7 @@ import AdminCategoriesEditor from "@/components/AdminCategoriesEditor";
 import AdminAIContent from "./AdminAIContent";
 import AdminManualContent from "./AdminManualContent";
 import AdminDatabaseTransfer from "./AdminDatabaseTransfer";
+import AdminIntegrations from "./AdminIntegrations";
 import AdminBrochures from "./AdminBrochures";
 import { formatDate, AccessDeniedState, EmptyState, ErrorState, LoadingState, ReadOnlyBadge, ShellHeading, can, type AdminPageProps } from "./AdminShared";
 import { trpc } from "@/lib/trpc";
@@ -3006,6 +3007,7 @@ function AdminWorkspace({
   if (location === "/admin/ai-content") return <AdminAIContent />;
   if (location === "/admin/manual-content") return <AdminManualContent />;
   if (location === "/admin/database") return <AdminDatabaseTransfer />;
+  if (location === "/admin/integrations") return <AdminIntegrations canWrite={can(permissions, "integrations.write")} />;
   return <AccessDeniedState text="Непознат административен маршрут." />;
 }
 export default function Admin() {

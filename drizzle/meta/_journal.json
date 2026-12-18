@@ -260,6 +260,13 @@
       "when": 1796983513606,
       "tag": "0036_wise_johnny_storm",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "5",
+      "when": 1797424303777,
+      "tag": "0037_curly_proudstar",
+      "breakpoints": true
     }
   ]
 }
