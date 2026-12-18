@@ -47,7 +47,7 @@ describe("mandatory programmatic validation", () => {
     expect(validateGenerated(gen({ description: d }), src()).errors.length).toBeGreaterThan(0);
   });
   it("rejects a description that only repeats the name, but allows a short true one", () => {
-    expect(validateGenerated(gen({ description: "Свредло Bosch HSS 4.5 мм" }), src()).errors.join()).toMatch(/извън името|под 25/);
+    expect(validateGenerated(gen({ description: "Свредло Bosch HSS 4.5 мм" }), src()).errors.join()).toMatch(/извън името|под 25|копие на името/);
     expect(validateGenerated(gen(), src()).errors).toEqual([]);
     expect(validateGenerated(gen({ description: "Свредло за метал, диаметър 4.5 мм." }), src()).errors).toEqual([]);
   });
