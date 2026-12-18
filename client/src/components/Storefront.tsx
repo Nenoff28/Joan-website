@@ -63,6 +63,11 @@ export function discountBadgeText(promoLabel: string, discount: string) {
 }
 
 /** Manufacturer logo, or the JOAN logo for house-brand products that have no manufacturer record. */
+/** Prefix the "Промо" label only when the stored discount text (e.g. "-20%") does not already say it ("Промоция"). */
+export function discountBadgeText(promoLabel: string, discount: string) {
+  return /промо|promo/i.test(discount) ? discount : `${promoLabel} ${discount}`;
+}
+
 export function brandLogoFor(product: Pick<Product, "brand" | "brandLogo">) {
   return product.brandLogo ?? ((product.brand || "ЖОАН") === "ЖОАН" ? joanLogoUrl : undefined);
 }

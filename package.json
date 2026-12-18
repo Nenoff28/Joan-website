@@ -10,7 +10,10 @@
     "check": "tsc --noEmit",
     "format": "prettier --write .",
     "test": "vitest run",
-    "db:push": "drizzle-kit generate && drizzle-kit migrate"
+    "db:push": "drizzle-kit generate && drizzle-kit migrate",
+    "catalog": "tsx scripts/catalog-content/cli.ts",
+    "catalog:dashboard": "tsx scripts/catalog-content/dashboard.ts",
+    "catalog:coord": "tsx scripts/catalog-content/coord-cli.ts"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "^1.1.15",

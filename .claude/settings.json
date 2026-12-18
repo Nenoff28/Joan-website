@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SubagentStart": [
+      { "matcher": "joan-.*", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/catalog-content/hook.mjs\" start" }] }
+    ],
+    "SubagentStop": [
+      { "matcher": "joan-.*", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/catalog-content/hook.mjs\" stop" }] }
+    ]
+  }
+}
