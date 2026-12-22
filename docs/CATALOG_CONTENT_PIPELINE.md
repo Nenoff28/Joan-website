@@ -74,3 +74,58 @@ corepack pnpm catalog status
 - `hook.mjs` → `agent-report.mjs`. При старт на `joan-product-writer`/`joan-quality-reviewer` партидата се приписва **само** ако е точно една чакаща (писач: `writer.json` без `output.json`; рецензент: `review-packet.json` без `review.json`). Иначе се показва агентът без партида и бележка. Текущият продукт на агент, който обработва цяла партида, не е известен и не се показва.
 - При край: `generation_result` (брой, ниска увереност) или `review_result` (одобрени/чернови/отхвърлени + име, артикул, причина) от `output.json`/`review.json`; ако файлът не е записан след старта на агента → `agent_stop ok:false` (грешка в dashboard). Агент без край над 15 мин → „ПРЕКЪСНАТО“.
 - Dashboard показва и партидите `t…`. `CATALOG_WORK_DIR` пренасочва dashboard/hook към копие на данните (само за демонстрации).
+
+## Режим sections — „За продукта“ + „Технически данни“ (2026-12-18)
+
+Класифицира всеки публикуван артикул извън „Баня“ по **реалното съдържание на страницата**, независимо от AI статуса (`classifySections` в `rules.ts`, тестове `server/catalogSections.test.ts`): READY, RESTRUCTURE (данни в описанието, описание-списък, изречения в „Технически данни“, повторен текст), PARTIAL (няма структурирани данни), EMPTY (няма описание), RESEARCH (само името), REVIEW (размер в името ≠ описанието).
+
+```
+corepack pnpm catalog sections audit [--bath]                 # read-only → .catalog-work/sections/audit.json (--bath: само отчет)
+corepack pnpm catalog sections batch --classes RESTRUCTURE --size 20 [--count N] [--research .catalog-work/sections/research]
+→ joan-product-writer (режим sections) → output.json
+corepack pnpm catalog sections validate <sNNNN>              # програмна проверка (нищо измислено/загубено, без списък, без дублиране)
+→ joan-quality-reviewer (режим sections) → review.json
+corepack pnpm catalog sections import <sNNNN>                # dry-run (rollback) → import.dryrun.json
+corepack pnpm catalog sections import <sNNNN> --apply --backup <dump.sql>   # само с одобрение
+corepack pnpm catalog sections rollback <sNNNN> [--apply]
+corepack pnpm catalog sections report <sNNNN>                # report.md преди/след
+```
+- Записва **само** `description` и `featuresJson` (+ `aiDescription`/`aiFeatures`, ако има ред). SEO, цени, наличности, SKU, категории, снимки, публикуване, варианти — проверени непроменени след всеки UPDATE; legacy OpenCart опции и „Модел:“ редове се пренасят байт по байт.
+- `GET_LOCK('joan-safe-import')`, `SELECT … FOR UPDATE`, snapshot (sha1 на целия ред) — ръчна редакция след партидата → пропуск. `backup.json` в партидата; първият оригинал остава и в `catalogue_product_ai_backups`. Rollback връща само стойности, които още са нашите.
+- Повторен опит: продукт, неимпортиран в 2 партиди → „Отказани 2 пъти“ (ръчен преглед).
+- Страницата вече не показва legacy опции/срокове за доставка в „Технически данни“ (`publicProductFeatures` → `isLegacyOption`).
+- Dashboard: панел „За продукта и Технически данни“ (живо от joan_local, всеки артикул в точно един клас).
+
+### Sections — корекции след QA (2026-12-18)
+- Класификатор: противоречие марка в името/полето „Марка“ ↔ изрично посочен производител в описанието („- BOLTER“, „от X“, „марка X“) → REVIEW (МТХ = MTX; HERLI ≈ HERLY). Фирмено/рекламно представяне (≥40% от текста) → RESTRUCTURE. Всяка стойност с мерна единица само в описанието → RESTRUCTURE.
+- Валидатор: стойност+единица се сравнява по величина (мм/см/м, мл/л, г/кг, W/kW…; 1000 мм = 1 м, 400 мл ≠ 400 кг); думи-стойности (материал, цвят) трябва да ги има в източника; изпусната стойност без причина в `dropped` → грешка; резултат, след който проблемът остава (RESTRUCTURE/REVIEW), → грешка.
+- Одобрение: `validate` дава `contentHash` за всеки продукт; рецензентът го копира в `review.json`; импортът отказва при разлика.
+- Импорт: `backup.json` пази точните стари `description`, `featuresJson`, `aiDescription`, `aiFeatures` и новите стойности; преди COMMIT се записва `pending`; при рестарт базата решава (= новото → imported, = старото → нов опит, друго → failed). Точно преди запис: публикуван, не е в Баня (вкл. допълнителни категории), непроменен, не е READY.
+- Rollback връща точните стойности (продукт + AI), записва `rolled-back` в import.json (продуктът се връща в опашката), идемпотентен.
+- accepted-unchanged само за EMPTY/RESEARCH/PARTIAL; пази `rowHash` — не се връща в опашката, докато продуктът не се промени.
+- Изолиран тест: `SECTIONS_DB=joan_dryrun SECTIONS_WORK=<папка>`; `SECTIONS_CRASH_AFTER_COMMIT=<id>` симулира срив след COMMIT.
+- Баня: `batch --include-bath` / `import --include-bath` само за проблемните (READY не се пипат).
+
+## Работа на друг компютър (след клониране)
+
+1. **Инсталация.** `corepack enable`, после `corepack pnpm install`. Всички команди се пускат от корена на проекта.
+2. **База.**
+   - Възстанови dump на `joan_local` в локален MySQL: `mysql -u root joan_local < joan_local-<дата>.sql`.
+   - Копирай `.env.example` в `.env` и попълни `DATABASE_URL`. Това е потребителят за запис, който ползва само importer-ът.
+   - Попълни и `CATALOG_READONLY_DATABASE_URL`. Това е отделен потребител само със `SELECT` (команда за създаването му има в `.env.example`), за одит, партиди и dashboard.
+   - Скриптовете записват само в `joan_local` и отказват всяка друга база.
+3. **Dashboard.**
+   - Стартира се с `corepack pnpm catalog:dashboard` и се отваря на `http://127.0.0.1:3200`.
+   - Портът се сменя с `CATALOG_DASHBOARD_PORT`, а адресът на магазина с `CATALOG_SHOP_URL` (по подразбиране `http://localhost:3000`).
+   - Пускай го само за преглед и го спирай след това.
+4. **Агентите.**
+   - Шестте файла `.claude/agents/joan-*.md` са в Git и използват пътища, относителни спрямо корена на проекта. Claude Code ги зарежда автоматично, когато сесията е отворена в корена.
+   - Ред на работа: одитор → писател → рецензент → (проучвател при липсващи данни) → importer → финален QA.
+   - Пишещ в базата е само importer-ът, през `corepack pnpm -s catalog sections import`.
+5. **Работните данни.**
+   - `.catalog-work/` е git-ignored. Там са партидите `sections/sNNNN/` (с `backup.json` за точен rollback), `events.jsonl`, research фактите, `sections/manual-decisions.json` и backup-ите в `backups/`.
+   - Пренася се само ръчно и по защитен канал: архив на цялата папка (например `tar czf catalog-work.tgz .catalog-work`) на криптиран диск или в лично хранилище.
+   - Никога в Git, в публичен линк или в чат: dump-овете съдържат клиентски данни и поръчки.
+   - Копирай папката, докато нищо не работи (няма активен import и dashboard-ът е спрян), за да са checkpoint файловете консистентни.
+   - На новия компютър разархивирай в корена на проекта. Пусни dashboard-а и провери, че броят готови и оставащи съвпада с последния отчет.
+   - Ако backup се прилага в друга база, `backup.json` важи само за същото състояние на данните. Затова първо възстанови dump-а, после пренеси `.catalog-work`.

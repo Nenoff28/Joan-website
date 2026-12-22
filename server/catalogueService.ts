@@ -16,6 +16,7 @@ import { alignInternalCodeFeatures, alignInternalCodeTechnicalSpecs, splitProduc
 import { buildProductCategoryOptions, canonicalSelectedSubcategoryPath, categoryPathNodes, legacyCategoryRootsByPublicSlug as categoryRootsByPublicSlug, validateSelectedSubcategoryPath, type ProductCategoryTreeRow } from "./productCategoryAssignments";
 import type { CategoryPayload as SharedCategoryPayload } from "../shared/categoryValidation";
 import { brandKeys } from "../shared/brandKeys";
+import { isLegacyOption } from "../shared/catalogueProtectedFeatures";
 import { campaignPrice } from "../shared/campaignPrice";
 import { compareSizeLabels } from "../shared/sizeVariants";
 
@@ -86,7 +87,7 @@ function parseJsonArray(value: string) {
 }
 
 export function publicProductFeatures(value: string) {
-  return parseJsonArray(value).filter((feature) => !/^(?:radio|select|checkbox|text|textarea|date|time|datetime):/i.test(feature.trim()));
+  return parseJsonArray(value).filter((feature) => !isLegacyOption(feature.trim())); // protected OpenCart option/delivery rows are data, not technical specs
 }
 
 function normalizeCategoryNodes(value: unknown, depth = 0): CategoryNode[] {

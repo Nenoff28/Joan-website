@@ -66,6 +66,13 @@ function stats(){
    +'</div><div class="card big"><h2><b>'+n(s.percent)+'%</b> завършени допустими продукти <span class="mut">('+n(s.completed)+' от '+n(s.eligible)+')</span></h2>'
    +'<div class="bar">'+seg(counts.ready,"#6ce9a6")+seg(counts.imported,"#12b76a")+seg(counts.manual,"#079455")+seg(counts.draft,"#f79009")+seg(counts.rejected,"#f04438")+'</div>'
    +((data.stats&&data.stats.warnings)||[]).map(w=>'<div class="wl warn">'+esc(w)+'</div>').join("")+'</div>';
+  const z=data.stats?.sections;
+  if(z){const k=z.counts;$("stats").innerHTML+='<div class="card big"><h2>„За продукта“ и „Технически данни“ — <b>'+n(z.percent)+'%</b> готови <span class="mut">('+n(z.complete)+' от '+n(z.total)+', вкл. Баня: '+n(z.bath.complete)+' от '+n(z.bath.total)+'; живо от joan_local, всеки артикул в точно един клас)</span></h2><div class="sgrid">'
+   +c("",z.total,"Общо публикувани (вкл. Баня)")+c("g",k.READY,"Напълно готови (READY)",null,"Включва успешно обработените")+c("g",z.limited,"Готови с ограничени данни",null,"Обработени и одобрени; данни само в името")
+   +c("y",k.RESTRUCTURE,"За преструктуриране")+c("y",k.PARTIAL,"За допълване (PARTIAL)")+c("y",k.EMPTY,"Без описание (EMPTY)")+c("y",k.RESEARCH,"За проучване")
+   +c("r",z.review,"Проблемни: противоречиви данни (REVIEW)")+c("",z.remaining,"Оставащи проблемни","","Общо минус готови; вкл. "+n(z.knownIssues)+" с известна грешка (не се броят за готови)")
+   +c("g",z.imported,"Реално импортирани",null,"Записани промени; без одобрените без промяна")+c("g",z.unchanged,"Одобрени без промяна",null,"Няма повече достоверни данни")+c("r",z.manual,"Изискващи ръчно решение",null,"REVIEW, 3 отказани опита или в списъка за ръчно решение")
+   +'</div></div>'}
   $("stats").querySelectorAll("[data-filter]").forEach(b=>b.onclick=()=>openMetric(b.dataset.filter));
 }
 function render(){

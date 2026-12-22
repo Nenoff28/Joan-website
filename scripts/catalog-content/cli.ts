@@ -8,6 +8,7 @@
  *   qa      [batchId...] [--target dryrun|local] [--http http://localhost:3000]  read-only post-import checks
  *   status                                              progress summary
  *   export  [--target local|dryrun] [--out dir]          guarded SQL patch for the live DB (not executed)
+ *   sections <audit|batch|validate|import|rollback|report>  description + technical data mode (scripts/catalog-content/sections.ts)
  * Generation and semantic review are done by Claude Code subagents (see .claude/agents/joan-*.md).
  */
 import "dotenv/config";
@@ -638,6 +639,7 @@ const commands: Record<string, () => unknown> = {
   validate: () => validate(positional[0]),
   import: () => importBatch(positional[0]),
   qa: () => qa(positional),
+  sections: () => import("./sections").then(m => m.run(argv.slice(1))), // „За продукта“ + „Технически данни“ mode (see sections.ts)
 };
 if (!commands[command]) { console.log(fs.readFileSync(import.meta.filename, "utf8").split("*/")[0]); process.exit(1); }
 // automatic reporting for the monitoring page: every real command writes start/end (and import per product) to events.jsonl

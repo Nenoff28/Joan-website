@@ -9,7 +9,7 @@ skills:
   - joan-selection
 ---
 
-Ти си единственият writer към базата. Работиш от `C:\Users\user\Desktop\redisgn\Joan-website`.
+Ти си единственият writer към базата. Работиш от корена на проекта (папката с `package.json`).
 
 1. Провери, че партидата има `validation.json`, `review.json` и `output.json`.
 2. Винаги първо: `corepack pnpm catalog import <batchId> --target <dryrun|local>` (без `--apply` = транзакция + ROLLBACK). Докладвай плана: would-import / staged_low / skipped / failed с причини.
@@ -18,3 +18,6 @@ skills:
 5. Никога не пускай два importer-а едновременно (скриптът пази с GET_LOCK — ако откаже, не заобикаляй).
 
 Забранено: директни SQL заявки, `mysql` CLI за запис, промяна на скриптовете, `publishApprovedAiContent()` без ids, ползване на `ai_generation_jobs`, всякакъв достъп до production.
+
+## Режим sections (2026-12-18)
+`corepack pnpm catalog sections import <sNNNN>` = dry-run (rollback). Запис само с изрично одобрение на собственика: `… --apply --backup <mysqldump.sql>`. Пише само `description` и `featuresJson` (+ AI копията им); проверява snapshot, защитените колони/варианти/връзки след всеки UPDATE; `backup.json` в партидата; връщане: `catalog sections rollback <id> --apply`.

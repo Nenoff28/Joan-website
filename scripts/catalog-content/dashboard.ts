@@ -11,6 +11,7 @@ import mysql from "mysql2/promise";
 import { Coord } from "./coord";
 import { currentActivity, readEvents } from "./events";
 import { currentCatalog } from "./current-catalog";
+import { sectionsStats } from "./sections";
 import type { CategoryRow, ProductRow } from "./rules";
 import { approve, buildIndex, checkForm, dbProduct, listItems, makeStore, restore, type Form } from "./manual";
 import { manualEvidenceContext, readManualEvidence } from "./manual-evidence";
@@ -42,7 +43,8 @@ async function liveCatalog() {
       ids.push(categoryId);
       links.set(productId, ids);
     }
-    return { rows: rows as Array<ProductRow & { aiStatus: string | null; aiProvider: string | null }>, categories: categories as CategoryRow[], links };
+    const [brandRows] = await conn.query("SELECT DISTINCT brand n FROM catalogue_products WHERE brand IS NOT NULL AND brand<>'' UNION SELECT name FROM catalogue_manufacturers");
+    return { brands: (brandRows as Array<{ n: string }>).map(r => String(r.n)), rows: rows as Array<ProductRow & { aiStatus: string | null; aiProvider: string | null }>, categories: categories as CategoryRow[], links };
   } finally { await conn.end(); }
 }
 
@@ -82,14 +84,16 @@ async function snapshot() {
     const processed = input.items.filter((q: any) => !["batched", "generated", "approved", undefined].includes(state[q.productId]?.status)).length;
     batches.push({ id, stage, processed, remaining: input.items.length - processed, total: input.items.length, generated: output.items.length, validated: validation.results.length, reviewed: review.decisions.length, imported: Object.keys(imp.results).length, states: st });
   }
-  const { rows, categories, links } = await liveCatalog();
+  const { rows, categories, links, brands } = await liveCatalog();
   const sl = new Map(rows.map(row => [row.id, row.slug]));
   for (const p of products) p.url = sl.has(p.productId) ? `${SHOP}/product/${sl.get(p.productId)}` : null;
   const manual = store.load();
   const current = currentCatalog(rows, categories, links, state, buildIndex(products, queueMap() ?? new Map(), state, manual), manual);
-  return { at: new Date().toISOString(), stats: { current: current.stats }, activity: currentActivity(readEvents(WORK), Date.now(), pidAlive), events: readEvents(WORK, 40).reverse(), batches, products, _state: state, _all: current.all };
+  if (!secC || Date.now() - secC.t > 30_000) secC = { t: Date.now(), v: sectionsStats(rows as any, categories, links, undefined, brands) }; // ~6k classifications: refreshed every 30 s
+  return { at: new Date().toISOString(), stats: { current: current.stats, sections: secC.v }, activity: currentActivity(readEvents(WORK), Date.now(), pidAlive), events: readEvents(WORK, 40).reverse(), batches, products, _state: state, _all: current.all };
 
 }
+let secC: { t: number; v: ReturnType<typeof sectionsStats> } | null = null;
 let snapC: { t: number; v: Awaited<ReturnType<typeof snapshot>> } | null = null;
 const cached = async () => (snapC && Date.now() - snapC.t < 1500 ? snapC.v : (snapC = { t: Date.now(), v: await snapshot() }).v);
 

@@ -29,3 +29,11 @@ describe("commercial metadata in legacy catalogue features", () => {
     expect(restoreEditorialFeatures("[]", backup)).toBe(JSON.stringify(["Материал: хромирана стомана"]));
   });
 });
+
+describe("public technical data", () => {
+  it("never shows legacy option rows (delivery terms, variant options) as technical data", async () => {
+    const { publicProductFeatures } = await import("./catalogueService");
+    const rows = ["Мощност: 500 W", "Default:Доставка:Описание на доставка:СРОК НА ДОСТАВКА: Всяка доставка…", "radio:Размер:M:+0.0000:0:1:", "Смесен ред|select:Размер:X:0.00:5:1:"];
+    expect(publicProductFeatures(JSON.stringify(rows))).toStrictEqual(["Мощност: 500 W"]);
+  });
+});
